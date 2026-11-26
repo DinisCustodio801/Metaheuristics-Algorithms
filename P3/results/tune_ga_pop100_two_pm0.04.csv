@@ -1,0 +1,2 @@
+algorithm,instance,run,seed,bestFit,m,evalsAtBest,cpuMsAtBest,totalEvals,totalCpuMs
+ga,uf250-01,0,12345,1036,1065,807012,14337.539300,1000000,18242.021200
