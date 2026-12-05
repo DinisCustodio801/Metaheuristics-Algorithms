@@ -224,7 +224,7 @@ def title_block(doc):
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.space_after = Pt(8)
-    r = p.add_run("20 de novembro de 2026")
+    r = p.add_run("4 de dezembro de 2026")
     r.font.size = Pt(9)
     r.font.color.rgb = CINZA
     bottom_border(p, color="1F3864", size=6, space=3)
@@ -268,11 +268,13 @@ def section_intro(doc):
          "O enunciado do trabalho 3 pede duas novas metaheurísticas — pelo menos uma "
          "multi-estado — aplicadas às mesmas instâncias do trabalho 2, com 30 execuções "
          "independentes e aproximadamente 10 milhões de avaliações por execução, e um estudo "
-         "de avaliação de desempenho. Escolheram-se o SA e um GA memético. O SA é um método "
-         "de trajetória que aceita movimentos de piora com probabilidade controlada pela "
-         "temperatura, o que lhe permite escapar a ótimos locais; o GA é uma metaheurística "
-         "populacional, cumprindo o requisito multi-estado, e a hibridização com procura local "
-         "NAHC transforma-o num método memético, adequado a paisagens rugged como o MAXSAT.")
+         "de avaliação de desempenho. Escolheram-se o SA (T05–06) e um GA memético (T10–12). "
+         "O SA é um método de trajetória que aceita movimentos de piora com probabilidade "
+         "controlada pela temperatura, o que lhe permite escapar a ótimos locais; o GA é uma "
+         "metaheurística populacional, cumprindo o requisito multi-estado, e a hibridização "
+         "com a procura local NAHC do trabalho 2 transforma-o num método memético, adequado "
+         "a paisagens rugged como o MAXSAT. São, portanto, duas metaheurísticas de conceitos "
+         "diferentes — uma de estado único, outra populacional — como pede o enunciado.")
     para(doc,
          "Para além dos dois novos algoritmos, os quatro algoritmos do trabalho 2 (NAHC, "
          "MSNAHC, VNA e MSVNA) foram reexecutados no mesmo harness, com os mesmos seeds, "
@@ -303,7 +305,11 @@ def section_protocol(doc):
          "atribuição candidata avaliada conta como uma avaliação, incluindo cada passo da "
          "procura local. O NAHC e o VNA terminam no primeiro ótimo local e, por isso, usam "
          "menos do que o orçamento; o MSNAHC, o MSVNA, o SA e o GA usam o orçamento completo, "
-         "exceto quando atingem m. Usaram-se 30 execuções independentes por algoritmo e instância, com "
+         "exceto quando atingem m. Nas variantes multistart, um novo reinício só é iniciado "
+         "enquanto o orçamento ainda não foi esgotado; a procura local em curso conclui-se "
+         "sempre, pelo que uma execução pode exceder os 10⁷ avaliações apenas para terminar a "
+         "última iteração — nunca é iniciada uma nova iteração depois de ultrapassar o "
+         "orçamento. Usaram-se 30 execuções independentes por algoritmo e instância, com "
          "seeds 12345 + r (r = 0, …, 29). Antes das execuções contabilizadas fez-se uma execução "
          "de aquecimento (seed 987654), não incluída nos resultados, para estabilizar a JVM. "
          "Os quatro algoritmos do trabalho 2 foram reexecutados com exatamente o mesmo protocolo.")
@@ -320,10 +326,10 @@ def section_sa(doc):
     doc.add_heading("3. Simulated Annealing", level=1)
     para(doc,
          "O SA começa numa atribuição uniformemente aleatória. Em cada iteração escolhe uma "
-         "variável v ao acaso e calcula d = f(x ⊕ e_v) − f(x). Se d ≥ 0, aceita o movimento; "
-         "se d < 0, aceita-o com probabilidade exp(d/T), onde T é a temperatura corrente "
-         "(critério de Metropolis para maximização). O vizinho é sempre de distância de Hamming "
-         "1, pelo que cada passo é uma inversão de um bit.")
+         "variável v ao acaso e calcula d = f(x′) − f(x), em que x′ difere de x apenas no bit v. "
+         "Se d ≥ 0, aceita o movimento; se d < 0, aceita-o com probabilidade exp(d/T), onde T é "
+         "a temperatura corrente (critério de Metropolis para maximização). O vizinho é sempre "
+         "de distância de Hamming 1, pelo que cada passo é uma inversão de um bit.")
     para(doc,
          "A temperatura decresce geometricamente, T ← αT, a cada L avaliações. O número de "
          "patamares é B/L e escolhe-se α = (Tf/T0)^(L/B), de modo que a temperatura atinja Tf "
@@ -547,7 +553,10 @@ def section_stats(doc, data):
     para(doc,
          "Para cada instância aplicou-se o teste de Kruskal-Wallis (6 grupos, 30 observações) "
          "e, quando significativo, o teste de Mann-Whitney para os 15 pares, com correção de "
-         "Holm e delta de Cliff como tamanho de efeito. Globalmente, aplicou-se o teste de "
+         "Holm e delta de Cliff como tamanho de efeito. Usaram-se testes bilaterais, mais "
+         "conservadores do que os unilaterais; o sentido de cada diferença é dado pelo delta de "
+         "Cliff, o que evita multiplicar a taxa de erro do tipo I por duas hipóteses "
+         "direcionais. Globalmente, aplicou-se o teste de "
          "Friedman (9 blocos = instâncias, 6 algoritmos) e o teste de Wilcoxon signed-rank para "
          "os pares, também com correção de Holm e rank-biserial. O nível de significância foi "
          "α = 0,05.")
@@ -743,8 +752,8 @@ def code_block(doc, lines):
 def section_reproducibility(doc):
     doc.add_heading("10. Reprodutibilidade", level=1)
     para(doc,
-         "O código-fonte está em src/ (Java 17) e as instâncias em instances/. A compilação e "
-         "a execução completa do estudo são:")
+         "O código-fonte está em src/ (Java 17 ou superior) e as instâncias em instances/. A "
+         "compilação e a execução completa do estudo são:")
     code_block(doc, [
         "javac -encoding UTF-8 -d out src/*.java",
         "java -cp out Main all --dir instances --runs 30 --evals 10000000 --warmup 1 \\",

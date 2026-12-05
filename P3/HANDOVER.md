@@ -1,9 +1,9 @@
 # Handover — Trabalho 3 (MAXSAT)
 
-**Última atualização:** 26/11/2026
-**Estado:** trabalho concluído e pronto a submeter. O código, as experiências, a análise
-estatística, o relatório e o ZIP de submissão estão feitos. O que resta é operacional:
-revisão final, submissão e discussões obrigatórias.
+**Última atualização:** 28/11/2026
+**Estado:** trabalho concluído, com revisão final aplicada (relatório atualizado). O código,
+as experiências, a análise estatística, o relatório e o ZIP de submissão estão feitos. O que
+resta é operacional: revisão humana final, submissão e discussões obrigatórias.
 
 **Autores:** Rodrigo Guerreiro (n.º 75739) e Dinis Custódio (n.º 79895)
 
@@ -165,11 +165,15 @@ O comando completo demora cerca de 23 minutos de CPU na máquina de referência
 
 - Os tempos são de uma única máquina e de uma única thread; a comparação
   principal é feita em avaliações, como pede o enunciado.
+- Convenção de orçamento (a mesma do P2): um reinício só é iniciado se o
+  orçamento ainda não foi esgotado; a procura local em curso conclui-se
+  sempre. Por isso, o MSNAHC e o MSVNA podem exceder os 10⁷ avaliações
+  apenas na última iteração (nunca iniciam uma nova iteração depois de
+  ultrapassar o orçamento).
 - O tuning foi feito num subconjunto de instâncias e com orçamentos reduzidos;
   pode haver algum sobreajuste.
 - As conclusões referem-se a 9 instâncias uf* satisfazíveis com n ≤ 250.
-- O relatório está datado de 20/11/2026. Se quiserem que coincida com a data de
-  submissão, basta atualizar a data em `scripts/make_report.py` e reconstruir.
+- O relatório está datado de 04/12/2026 (data prevista de submissão).
 - `Aulas T/` (diapositivos das aulas) não foi commitado; é material de apoio.
 
 ---
@@ -179,7 +183,6 @@ O comando completo demora cerca de 23 minutos de CPU na máquina de referência
 - [ ] Revisão humana final do PDF (nomes, números e formatação).
 - [ ] Submeter `P3/Assignment_delivery/P3_submission.zip` até **05/12/2026 23:59**.
 - [ ] Comparecer às discussões obrigatórias: **10/12**, **15/12** e **17/12**.
-- [ ] Opcional: atualizar a data do relatório para a data de submissão.
 
 ---
 

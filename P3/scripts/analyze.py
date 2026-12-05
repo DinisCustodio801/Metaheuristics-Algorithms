@@ -7,8 +7,9 @@ Le results/final.csv e results/final_conv.csv, produz:
   - tabelas resumo (CSV)
   - testes de Kruskal-Wallis e Mann-Whitney (por instancia)
   - testes de Friedman e Wilcoxon (global, sobre as medias por instancia)
-  - figuras (boxplots e curvas de convergencia)
   - analysis.txt com os principais resultados
+
+As figuras do relatorio sao geradas por make_figures.py.
 """
 
 from pathlib import Path
@@ -226,53 +227,6 @@ def main():
     wx_rows.extend(pairs)
     wx = pd.DataFrame(wx_rows)
     wx.to_csv(RESULTS / "wilcoxon.csv", index=False)
-
-    # ---------- boxplots ----------
-    for group, insts in [("uf20", INSTANCES[0:3]),
-                         ("uf100", INSTANCES[3:6]),
-                         ("uf250", INSTANCES[6:9])]:
-        fig, axes = plt.subplots(1, 3, figsize=(12.5, 3.4))
-        for ax, inst in zip(axes, insts):
-            data_box = [df[(df["instance"] == inst) & (df["algorithm"] == a)]["bestFit"].to_numpy()
-                        for a in ALGOS]
-            bp = ax.boxplot(data_box, tick_labels=[LABELS[a] for a in ALGOS],
-                            patch_artist=True, showmeans=True, widths=0.6)
-            for patch, alg in zip(bp["boxes"], ALGOS):
-                patch.set_facecolor(COLORS[alg])
-                patch.set_alpha(0.55)
-            for med in bp["medians"]:
-                med.set_color("black")
-            ax.set_title(inst, fontsize=10)
-            ax.set_ylabel("Fitness", fontsize=9)
-            ax.tick_params(axis="x", labelsize=7.5, rotation=35)
-            ax.tick_params(axis="y", labelsize=8)
-            ax.grid(axis="y", alpha=0.25)
-        fig.tight_layout()
-        fig.savefig(PLOTS / f"box_{group}.png", dpi=220, bbox_inches="tight")
-        plt.close(fig)
-
-    # ---------- curvas de convergencia ----------
-    conv_path = RESULTS / "final_conv.csv"
-    if conv_path.exists():
-        conv = pd.read_csv(conv_path)
-        for inst in ["uf100-01", "uf250-01", "uf250-03"]:
-            fig, ax = plt.subplots(figsize=(6.4, 3.2))
-            for alg in BUDGETED:
-                s = conv[(conv["instance"] == inst) & (conv["algorithm"] == alg)]
-                if s.empty:
-                    continue
-                curve = s.groupby("eval")["bestFit"].mean()
-                ax.plot(curve.index, curve.values, label=LABELS[alg],
-                        color=COLORS[alg], linewidth=1.4)
-            ax.set_xscale("log")
-            ax.set_xlabel("Avaliações da função objetivo", fontsize=9)
-            ax.set_ylabel("Melhor fitness (média)", fontsize=9)
-            ax.set_title(inst, fontsize=10)
-            ax.grid(alpha=0.25)
-            ax.legend(fontsize=7.5, ncol=2, frameon=False)
-            fig.tight_layout()
-            fig.savefig(PLOTS / f"conv_{inst}.png", dpi=220, bbox_inches="tight")
-            plt.close(fig)
 
     # ---------- relatorio textual ----------
     lines = []
