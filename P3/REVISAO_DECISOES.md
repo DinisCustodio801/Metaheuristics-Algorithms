@@ -1,5 +1,13 @@
 # Trabalho 3 — Decisões, revisão e preparação para a discussão
 
+> **Nota (06/12/2026):** este documento descreve uma revisão intermédia de
+> 28/11/2026. A versão final foi além dela: corrigiu efetivamente o limite de
+> avaliações no VNA/MSVNA/NAHC/MSNAHC e reexecutou as 1620 experiências. Por
+> isso, a “convenção de orçamento” da Secção 3 e os números antigos foram
+> substituídos. Ver `HANDOVER.md`, `REVIEW.md` e `Report.pdf` para o estado
+> final. O `Report_novo.docx` referido na Secção 11 é uma versão antiga e não
+> deve ser submetido.
+
 > Documento de apoio elaborado a 28/11/2026, depois de uma revisão completa do
 > trabalho (`P3/`), do enunciado (`Labs/Assignment-3/p03.pdf`), dos trabalhos
 > anteriores (`P1`, `P2`) e dos diapositivos das aulas (`Teóricas/`).
