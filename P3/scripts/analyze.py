@@ -12,6 +12,7 @@ Le results/final.csv e results/final_conv.csv, produz:
 """
 
 from pathlib import Path
+import re
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -39,6 +40,7 @@ INSTANCES = [
     "uf250-01", "uf250-02", "uf250-03",
 ]
 BUDGETED = ["msnahc", "msvna", "sa", "ga"]
+BUDGET = 10_000_000
 COLORS = {
     "nahc": "#9e9e9e",
     "msnahc": "#607d8b",
@@ -85,9 +87,50 @@ def rank_biserial(x, y):
     return float((rp - rm) / (rp + rm)) if (rp + rm) > 0 else 0.0
 
 
+def bootstrap_mean_ci(x, reps=10000, seed=20261205):
+    """IC bootstrap percentil a 95% para a media (descritivo)."""
+    x = np.asarray(x, dtype=float)
+    rng = np.random.default_rng(seed)
+    means = rng.choice(x, size=(reps, len(x)), replace=True).mean(axis=1)
+    lo, hi = np.percentile(means, [2.5, 97.5])
+    return float(lo), float(hi)
+
+
+def load_tuning_ga(limit=8):
+    """Resume as 36 combinacoes da grelha GA (1 execucao, uf250-01, 1M)."""
+    rows = []
+    pattern = re.compile(r"tune_ga_pop(\d+)_(one|two|uniform)_pm([0-9.]+)$")
+    for f in sorted(RESULTS.glob("tune_ga_*.csv")):
+        if f.name.endswith("_conv.csv"):
+            continue
+        m = pattern.match(f.stem)
+        if not m:
+            continue
+        d = pd.read_csv(f)
+        if len(d) != 1:
+            continue
+        rows.append({
+            "pop": int(m.group(1)),
+            "xover": m.group(2),
+            "pm": float(m.group(3)),
+            "bestFit": int(d["bestFit"].iloc[0]),
+            "m": int(d["m"].iloc[0]),
+            "evalsAtBest": int(d["evalsAtBest"].iloc[0]),
+            "totalCpuMs": float(d["totalCpuMs"].iloc[0]),
+        })
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df
+    df = df.sort_values(["bestFit", "evalsAtBest", "totalCpuMs"],
+                        ascending=[False, True, True]).reset_index(drop=True)
+    df.to_csv(RESULTS / "tuning_ga.csv", index=False)
+    return df.head(limit)
+
+
 def main():
     df = pd.read_csv(RESULTS / "final.csv")
     df["gap"] = df["m"] - df["bestFit"]
+    load_tuning_ga()          # escreve tuning_ga.csv a partir da grelha de 36 ensaios
 
     # ---------- resumo por instancia/algoritmo ----------
     rows = []
@@ -117,6 +160,8 @@ def main():
                 "mean_evals_best": float(s["evalsAtBest"].mean()),
                 "mean_cpu_best": float(s["cpuMsAtBest"].mean()),
                 "mean_evals": float(s["totalEvals"].mean()),
+                "max_evals": int(s["totalEvals"].max()),
+                "mean_budget_pct": float(100.0 * s["totalEvals"].mean() / BUDGET),
                 "mean_cpu": float(s["totalCpuMs"].mean()),
             })
     summary = pd.DataFrame(rows)
@@ -144,6 +189,39 @@ def main():
     p_cpu.to_csv(RESULTS / "pivot_cpu.csv")
     p_gap.to_csv(RESULTS / "pivot_gap.csv")
 
+    # ---------- AUC e consistencia das curvas de convergencia ----------
+    conv_path = RESULTS / "final_conv.csv"
+    run_metrics = None
+    conv_check = None
+    if conv_path.exists():
+        conv = pd.read_csv(conv_path)
+        meta = (df[["algorithm", "instance", "run", "bestFit", "m", "evalsAtBest"]]
+                .rename(columns={"bestFit": "finalBest"}))
+        conv = conv.merge(meta, on=["algorithm", "instance", "run"],
+                          how="left", validate="many_to_one")
+        if conv["finalBest"].isna().any():
+            raise SystemExit("final_conv.csv tem execucoes sem linha em final.csv")
+        conv["quality"] = conv["bestFit"] / conv["m"]
+        keys = ["algorithm", "instance", "run"]
+        auc = conv.groupby(keys)["quality"].mean().rename("auc")
+        reached = conv[conv["bestFit"] >= conv["finalBest"]]
+        first = reached.groupby(keys)["eval"].min().rename("first_cp_at_best")
+        run_metrics = pd.concat([auc, first], axis=1).reset_index()
+        run_metrics = run_metrics.merge(meta, on=keys, how="left", validate="one_to_one")
+        run_metrics["first_cp_minus_best"] = (run_metrics["first_cp_at_best"]
+                                               - run_metrics["evalsAtBest"])
+        run_metrics["conv_ok"] = run_metrics["first_cp_minus_best"] >= 0
+        run_metrics.to_csv(RESULTS / "run_metrics.csv", index=False)
+        conv_check = (run_metrics.groupby("algorithm")
+                      .agg(runs=("run", "size"),
+                           bad=("conv_ok", lambda s: int((~s).sum())),
+                           min_first_cp_minus_best=("first_cp_minus_best", "min"))
+                      .reindex(ALGOS))
+        conv_check.to_csv(RESULTS / "convergence_check.csv")
+        if conv_check["bad"].sum() > 0:
+            print("AVISO: curvas de convergencia inconsistentes:")
+            print(conv_check[conv_check["bad"] > 0].to_string())
+
     # ---------- resumo global ----------
     ranks = p_mean.rank(axis=1, ascending=False, method="average")
     g = summary.groupby("algorithm").agg(
@@ -153,10 +231,24 @@ def main():
         mean_evals_best=("mean_evals_best", "mean"),
         mean_cpu_best=("mean_cpu_best", "mean"),
         mean_evals=("mean_evals", "mean"),
+        mean_budget_pct=("mean_budget_pct", "mean"),
+        max_evals=("max_evals", "max"),
         mean_cpu=("mean_cpu", "mean"),
     ).reindex(ALGOS)
     g["mean_rank"] = ranks.mean().reindex(ALGOS)
+    ci_lo, ci_hi = [], []
+    for a in ALGOS:
+        lo, hi = bootstrap_mean_ci(df[df["algorithm"] == a]["gap"].to_numpy())
+        ci_lo.append(lo)
+        ci_hi.append(hi)
+    g["gap_ci_low"] = ci_lo
+    g["gap_ci_high"] = ci_hi
+    if run_metrics is not None:
+        g["auc"] = run_metrics.groupby("algorithm")["auc"].mean().reindex(ALGOS)
+        g["conv_bad"] = conv_check["bad"].reindex(ALGOS)
     g.to_csv(RESULTS / "global_summary.csv")
+    if g["max_evals"].max() > BUDGET:
+        raise SystemExit("orcamento excedido: " + str(g["max_evals"].to_dict()))
 
     # ---------- Kruskal-Wallis por instancia ----------
     kw_rows = []
@@ -167,7 +259,10 @@ def main():
             h, p = stats.kruskal(*groups)
         except ValueError:
             h, p = np.nan, np.nan
-        kw_rows.append({"instance": inst, "H": h, "p_value": p})
+        n_obs = int(sum(len(x) for x in groups))
+        k_groups = len(groups)
+        eps2 = (h - k_groups + 1) / (n_obs - k_groups) if np.isfinite(h) else np.nan
+        kw_rows.append({"instance": inst, "H": h, "p_value": p, "epsilon2": eps2})
     kw = pd.DataFrame(kw_rows)
     kw.to_csv(RESULTS / "kruskal.csv", index=False)
 
@@ -193,17 +288,49 @@ def main():
     mw = pd.DataFrame(mw_rows)
     mw.to_csv(RESULTS / "mannwhitney.csv", index=False)
 
+    # ---------- tamanhos de efeito globais (por par) ----------
+    effect_rows = []
+    for i in range(len(ALGOS)):
+        for j in range(i + 1, len(ALGOS)):
+            a, b = ALGOS[i], ALGOS[j]
+            x = df[df["algorithm"] == a]["bestFit"].to_numpy()
+            y = df[df["algorithm"] == b]["bestFit"].to_numpy()
+            inst_deltas = []
+            for inst in INSTANCES:
+                row = mw[(mw["instance"] == inst) &
+                         (((mw["a"] == a) & (mw["b"] == b)) |
+                          ((mw["a"] == b) & (mw["b"] == a)))].iloc[0]
+                d = float(row["cliffs_delta"])
+                if row["a"] != a:
+                    d = -d
+                inst_deltas.append(d)
+            inst_deltas = np.asarray(inst_deltas, dtype=float)
+            nonzero = inst_deltas[np.abs(inst_deltas) > 1e-12]
+            effect_rows.append({
+                "a": a, "b": b,
+                "pooled_cliffs_delta": cliffs_delta(x, y),
+                "median_instance_delta": float(np.median(inst_deltas)),
+                "min_instance_delta": float(inst_deltas.min()),
+                "max_instance_delta": float(inst_deltas.max()),
+                "min_nonzero_delta": float(nonzero.min()) if len(nonzero) else 0.0,
+                "max_nonzero_delta": float(nonzero.max()) if len(nonzero) else 0.0,
+            })
+    effects = pd.DataFrame(effect_rows)
+    effects.to_csv(RESULTS / "effect_sizes.csv", index=False)
+
     # ---------- Friedman + Wilcoxon (medias por instancia) ----------
     data = p_mean.to_numpy()
     try:
         fr_stat, fr_p = stats.friedmanchisquare(*[data[:, j] for j in range(len(ALGOS))])
     except ValueError:
         fr_stat, fr_p = np.nan, np.nan
+    kendall_w = fr_stat / (len(INSTANCES) * (len(ALGOS) - 1)) if np.isfinite(fr_stat) else np.nan
     fr = pd.DataFrame({
         "algorithm": ALGOS,
         "mean_rank": ranks.mean().reindex(ALGOS).to_numpy(),
         "statistic": [fr_stat] * len(ALGOS),
         "p_value": [fr_p] * len(ALGOS),
+        "kendall_w": [kendall_w] * len(ALGOS),
     })
     fr.to_csv(RESULTS / "friedman.csv", index=False)
 
@@ -279,11 +406,14 @@ def main():
     lines.append("RESUMO GLOBAL")
     lines.append(g.to_string(float_format=lambda x: f"{x:.4f}"))
     lines.append("")
+    lines.append("EFEITOS GLOBAIS (Cliff, 270 execucoes e mediana por instancia)")
+    lines.append(effects.to_string(index=False, float_format=lambda x: f"{x:.6g}"))
+    lines.append("")
     lines.append("KRUSKAL-WALLIS POR INSTANCIA")
     lines.append(kw.to_string(index=False, float_format=lambda x: f"{x:.6g}"))
     lines.append("")
     lines.append("FRIEDMAN (medias por instancia)")
-    lines.append(f"statistic={fr_stat:.6g}  p={fr_p:.6g}")
+    lines.append(f"statistic={fr_stat:.6g}  p={fr_p:.6g}  kendall_w={kendall_w:.6g}")
     lines.append(fr.to_string(index=False, float_format=lambda x: f"{x:.4f}"))
     lines.append("")
     lines.append("WILCOXON PAREADO (medias por instancia, Holm)")
@@ -291,6 +421,10 @@ def main():
     lines.append("")
     lines.append("MANN-WHITNEY (todas as instancias, Holm)")
     lines.append(mw.to_string(index=False, float_format=lambda x: f"{x:.6g}"))
+    if conv_check is not None:
+        lines.append("")
+        lines.append("CONSISTENCIA DAS CURVAS (primeiro checkpoint que atinge o melhor)")
+        lines.append(conv_check.to_string(float_format=lambda x: f"{x:.0f}"))
     (RESULTS / "analysis.txt").write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines[:60]))
     print(f"\nFicheiros escritos em {RESULTS}")

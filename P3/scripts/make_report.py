@@ -87,6 +87,7 @@ def keep_table_together(table):
 # --------------------------------------------------------------------------
 
 def load_data():
+    df = pd.read_csv(RESULTS / "final.csv")
     summary = pd.read_csv(RESULTS / "summary.csv")
     mean = summary.pivot(index="instance", columns="algorithm", values="mean").reindex(INSTANCES)[ALGOS]
     std = summary.pivot(index="instance", columns="algorithm", values="std").reindex(INSTANCES)[ALGOS]
@@ -100,10 +101,15 @@ def load_data():
     mw = pd.read_csv(RESULTS / "mannwhitney.csv")
     friedman = pd.read_csv(RESULTS / "friedman.csv")
     wilcoxon = pd.read_csv(RESULTS / "wilcoxon.csv")
+    effects = pd.read_csv(RESULTS / "effect_sizes.csv")
+    run_metrics = pd.read_csv(RESULTS / "run_metrics.csv")
+    conv_check = pd.read_csv(RESULTS / "convergence_check.csv", index_col=0)
+    conv = pd.read_csv(RESULTS / "final_conv.csv")
     return dict(summary=summary, mean=mean, std=std, nopt=nopt,
                 evals_best=evals_best, cpu_best=cpu_best,
                 glob=global_summary, kw=kw, mw=mw, friedman=friedman,
-                wilcoxon=wilcoxon)
+                wilcoxon=wilcoxon, effects=effects, run_metrics=run_metrics,
+                conv_check=conv_check, conv=conv, final=df)
 
 
 def load_sa_tuning():
@@ -125,6 +131,13 @@ def load_sa_tuning():
         })
     df = pd.DataFrame(rows).sort_values(["t0", "len"]).reset_index(drop=True)
     return df
+
+
+def load_tuning_ga():
+    path = RESULTS / "tuning_ga.csv"
+    if not path.exists():
+        return None
+    return pd.read_csv(path).head(5)
 
 
 def load_ablation():
@@ -151,6 +164,29 @@ def load_ablation():
             "mem_evals": sm["evalsAtBest"].mean() / 1e6,
         })
     return pd.DataFrame(rows)
+
+
+def effect_for(effects, a, b):
+    row = effects[((effects["a"] == a) & (effects["b"] == b)) |
+                  ((effects["a"] == b) & (effects["b"] == a))].iloc[0]
+    sign = 1.0 if row["a"] == a else -1.0
+    out = {}
+    for col in ("pooled_cliffs_delta", "median_instance_delta",
+                "min_instance_delta", "max_instance_delta",
+                "min_nonzero_delta", "max_nonzero_delta"):
+        out[col] = sign * float(row[col])
+    if sign < 0:                       # ao inverter o sinal, os extremos trocam
+        out["min_instance_delta"], out["max_instance_delta"] = (
+            out["max_instance_delta"], out["min_instance_delta"])
+        out["min_nonzero_delta"], out["max_nonzero_delta"] = (
+            out["max_nonzero_delta"], out["min_nonzero_delta"])
+    return out
+
+
+def curve_at(conv, inst, alg, ev):
+    s = conv[(conv["instance"] == inst) & (conv["algorithm"] == alg) &
+             (conv["eval"] == ev)]
+    return float(s["bestFit"].mean()) if not s.empty else float("nan")
 
 
 def significance_counts(mw):
@@ -224,13 +260,15 @@ def title_block(doc):
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p.paragraph_format.space_after = Pt(8)
-    r = p.add_run("20 de novembro de 2026")
+    r = p.add_run("5 de dezembro de 2026")
     r.font.size = Pt(9)
     r.font.color.rgb = CINZA
     bottom_border(p, color="1F3864", size=6, space=3)
 
 
-def abstract(doc):
+def abstract(doc, data):
+    g = data["glob"]
+    sa, ga = g.loc["sa"], g.loc["ga"]
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
     p.paragraph_format.space_before = Pt(2)
@@ -245,12 +283,14 @@ def abstract(doc):
         "Simulated Annealing (SA), de estado único, e um algoritmo genético memético "
         "(GA + NAHC), multi-estado — com os quatro algoritmos de hillclimbing do trabalho "
         "anterior. As nove instâncias uf20/uf100/uf250 foram resolvidas com 30 execuções "
-        "independentes e um orçamento de 10 milhões de avaliações por execução, no mesmo "
-        "harness e com os mesmos seeds. O SA obteve a melhor qualidade global (213/270 ótimos, gap médio de "
-        "0,23 cláusulas e rank médio 1,50), seguido do GA memético (127/270, gap 0,88, rank "
-        "2,17). Nas instâncias uf100 e uf250, ambos superam significativamente os quatro "
-        "algoritmos do trabalho 2. A ablação mostra que a procura local é decisiva: sem ela, "
-        "o GA estagna e é muito mais lento."
+        "independentes e um orçamento rígido de 10 milhões de avaliações por execução, no "
+        "mesmo harness e com os mesmos seeds. O SA obteve a melhor qualidade global "
+        f"({int(sa['total_opt'])}/270 ótimos, gap médio de {fmt(sa['mean_gap'])} cláusulas "
+        f"e rank médio {fmt(sa['mean_rank'])}), seguido do GA memético "
+        f"({int(ga['total_opt'])}/270, gap {fmt(ga['mean_gap'])}, rank {fmt(ga['mean_rank'])}). "
+        "Nas instâncias uf100 e uf250, ambos superam significativamente os quatro algoritmos "
+        "do trabalho 2. A ablação mostra que a procura local é decisiva: sem ela, o GA "
+        "estagna e é muito mais lento."
     )
     r = p.add_run(text)
     r.font.size = Pt(9.2)
@@ -289,24 +329,33 @@ def section_protocol(doc):
          "A qualidade (fitness) é o número de cláusulas satisfeitas. A avaliação é incremental: "
          "para cada variável mantém-se o número de literais verdadeiros por cláusula e, ao "
          "inverter uma variável v, calcula-se a variação de fitness em O(ocorrências de v), sem "
-         "reavaliar a fórmula completa. Esta otimização assume que nenhuma cláusula contém a "
-         "mesma variável mais do que uma vez, o que se verifica nas instâncias uf*.")
+         "reavaliar a fórmula completa. O leitor DIMACS normaliza cláusulas com literais "
+         "repetidos e remove tautologias, pelo que a avaliação incremental não depende de "
+         "suposições sobre duplicados. Um autoteste compara fit, cnt, delta e flip com uma "
+         "avaliação completa em todas as instâncias (Secção 10).")
     para(doc,
-         "A complexidade de uma avaliação é O(ocorrências da variável invertida) para um flip "
-         "e O(total de literais) para uma avaliação de raiz; a memória é O(n + total de "
-         "literais). O SA realiza B avaliações; o GA realiza B avaliações mais o custo O(μ) por "
-         "geração de seleção, elitismo e cópia. Com B = 10⁷, o custo de avaliação domina. O GA "
-         "puro é penalizado por avaliar cada descendente de raiz, enquanto o SA, o NAHC e o GA "
-         "memético usam flips incrementais.")
+         "Uma avaliação de raiz é O(L), onde L é o total de literais, e um flip é "
+         "O(|occ(v)|); a memória é O(n + L) para os métodos de trajetória e O(n + L + μn) para "
+         "o GA, que guarda μ atribuições. O SA faz B avaliações e o GA faz B avaliações de "
+         "descendentes, mais O(μ) por geração para seleção, elitismo e cópia. Com B = 10⁷, o "
+         "custo de avaliação domina. Todos os algoritmos usam a mesma avaliação incremental, "
+         "mas o custo por avaliação depende de quantos bits mudam. No GA puro, cada descendente "
+         "difere em cerca de n/2 genes da atribuição corrente, pelo que a sua reposição custa "
+         "O(L); como há B descendentes, o custo total é O(BL). No SA, no NAHC e no GA memético, "
+         "a maioria das avaliações corresponde a flips simples de O(|occ(v)|), pelo que o custo "
+         "por avaliação é muito menor.")
     para(doc,
-         "Cada execução tem um orçamento de 10⁷ avaliações da função objetivo; qualquer "
-         "atribuição candidata avaliada conta como uma avaliação, incluindo cada passo da "
-         "procura local. O NAHC e o VNA terminam no primeiro ótimo local e, por isso, usam "
-         "menos do que o orçamento; o MSNAHC, o MSVNA, o SA e o GA usam o orçamento completo, "
-         "exceto quando atingem m. Usaram-se 30 execuções independentes por algoritmo e instância, com "
-         "seeds 12345 + r (r = 0, …, 29). Antes das execuções contabilizadas fez-se uma execução "
-         "de aquecimento (seed 987654), não incluída nos resultados, para estabilizar a JVM. "
-         "Os quatro algoritmos do trabalho 2 foram reexecutados com exatamente o mesmo protocolo.")
+         "Cada execução tem um orçamento rígido de 10⁷ avaliações da função objetivo; "
+         "qualquer atribuição candidata avaliada conta, incluindo cada passo da procura local. "
+         "O NAHC e o VNA terminam no primeiro ótimo local e podem usar menos do que o "
+         "orçamento; o MSNAHC, o MSVNA, o SA e o GA usam-no até atingirem m. O limite é "
+         "verificado dentro de cada algoritmo, e não apenas entre reinícios. Usaram-se 30 "
+         "execuções independentes por algoritmo e instância, com seeds 12345 + r "
+         "(r = 0, …, 29). Antes das execuções contabilizadas fez-se uma execução de "
+         "aquecimento (seed 987654), não incluída nos resultados, para estabilizar a JVM. "
+         "Os quatro algoritmos do trabalho 2 foram reexecutados no mesmo harness, com o "
+         "limite de avaliações corrigido; por isso, os valores podem diferir ligeiramente do "
+         "relatório do P2, que não impunha esse limite dentro do VNA e do MSVNA.")
     para(doc,
          "Mediu-se o melhor fitness, a média e o desvio-padrão, o número de execuções que "
          "atingiram o ótimo, as avaliações e o tempo até ao melhor valor, e o tempo total. Os "
@@ -326,10 +375,12 @@ def section_sa(doc):
          "1, pelo que cada passo é uma inversão de um bit.")
     para(doc,
          "A temperatura decresce geometricamente, T ← αT, a cada L avaliações. O número de "
-         "patamares é B/L e escolhe-se α = (Tf/T0)^(L/B), de modo que a temperatura atinja Tf "
-         "exatamente no fim do orçamento B; o arrefecimento acompanha, assim, o orçamento "
-         "disponível. A procura termina quando atinge o ótimo m ou esgota B. Não há reinícios: "
-         "o método é de estado único e a diversificação vem da aceitação estocástica.")
+         "patamares é aproximadamente B/L e escolhe-se α = (Tf/T0)^(L/B), de modo que a "
+         "temperatura atinja aproximadamente Tf no fim do orçamento B; a avaliação inicial e o "
+         "número inteiro de patamares introduzem um desvio residual. O arrefecimento acompanha, "
+         "assim, o orçamento disponível. A procura termina quando atinge o ótimo m ou esgota B. "
+         "Não há reinícios: o método é de estado único e a diversificação vem da aceitação "
+         "estocástica.")
     para(doc,
          "Usou-se L = 10n, T0 = 2,0 e Tf = 0,01. Com T0 = 2,0, uma piora de uma cláusula é "
          "aceite com probabilidade exp(−1/2) ≈ 0,61 e uma piora de duas com exp(−1) ≈ 0,37, o "
@@ -372,7 +423,7 @@ def section_ga(doc):
          "procura local é o elemento que transforma o GA num método memético.")
 
 
-def section_tuning(doc, sa_tune):
+def section_tuning(doc, sa_tune, ga_tune):
     doc.add_heading("5. Tuning de parâmetros", level=1)
     para(doc,
          "O tuning foi feito em duas fases, com orçamentos reduzidos para limitar o custo e "
@@ -380,10 +431,11 @@ def section_tuning(doc, sa_tune):
          "completas. Para o SA, testaram-se T0 ∈ {0,5; 1; 2; 4} e L ∈ {1; 10n}, com Tf = 0,01, "
          "em uf100-01, uf250-01 e uf250-03 (3 execuções por instância, 10⁷ avaliações). A "
          "Tabela 1 resume o piloto. Todas as configurações atingem 430 em uf100-01 e 1065 em "
-         "uf250-01; as diferenças concentram-se em uf250-03. T0 = 2,0 e L = 10n obtiveram a "
-         "melhor média (1064,33 em uf250-03) e 7/9 ótimos, com um custo ainda moderado. T0 = 4 "
-         "arrefece demasiado devagar e T0 = 0,5 converge prematuramente; adotou-se T0 = 2,0 e "
-         "L = 10n por equilibrar diversificação e convergência.")
+         "uf250-01; as diferenças concentram-se em uf250-03. T0 = 2,0 com L = 10n obteve a "
+         "melhor média (1064,33 em uf250-03) e 7/9 ótimos; T0 = 0,5 também atingiu 7/9, mas "
+         "com média 1064,0. T0 = 4 não melhorou a qualidade e foi a configuração mais cara. "
+         "Adotou-se T0 = 2,0 e L = 10n por aliar a melhor média a um arrefecimento mais "
+         "gradual, validado depois nas 30 execuções finais.")
 
     add_caption(doc, "Tabela 1: piloto do SA (3 execuções por instância, 10⁷ avaliações). "
                      "As duas primeiras instâncias atingem sempre o ótimo; a média apresentada "
@@ -405,33 +457,62 @@ def section_tuning(doc, sa_tune):
     para(doc,
          "Para o GA, uma triagem a 10⁶ avaliações em uf250-01 com 36 combinações — população "
          "{50, 100, 200} × crossover {um ponto, dois pontos, uniforme} × pm {0,004; 0,008; "
-         "0,02; 0,04} — mostrou que pm ≥ 0,02 degrada substancialmente a qualidade (até cerca "
-         "de 70 cláusulas), enquanto pm ≈ 1/n e crossover uniforme produzem os melhores "
-         "resultados (1061); populações de 100 e 200 empatam, pelo que se escolheu 100 por "
-         "custo. Numa segunda fase, com o GA memético a 10⁷ avaliações e 5 execuções por "
-         "instância em uf100-01, uf100-02 e uf250-03, compararam-se variantes de pc, torneio, "
-         "elitismo e população; as diferenças foram inferiores a 0,3 cláusulas e adotou-se a "
-         "configuração base (pc = 0,9, torneio 2, elitismo 1, pm = 1/n), mais simples e menos "
-         "suscetível de sobreajuste. A configuração final é: SA com T0 = 2,0, Tf = 0,01 e "
-         "L = 10n; GA com μ = 100, torneio 2, pc = 0,9 uniforme, pm = 1/n, elitismo 1 e NAHC "
-         "em cada descendente.")
+         "0,02; 0,04} — mostrou que pm ≥ 0,02 degrada a qualidade (até cerca de 40 "
+         "cláusulas), enquanto pm ≈ 1/n e crossover uniforme produzem os melhores resultados; "
+         "populações de 100 e 200 empatam, pelo que se escolheu 100 por custo. A Tabela 2 "
+         "lista as melhores combinações desta grelha. Numa segunda fase, com o GA memético a "
+         "10⁷ avaliações e 5 execuções por instância em uf100-01, uf100-02 e uf250-03, "
+         "compararam-se variantes de pc, torneio, pm e população; as diferenças foram pequenas "
+         "(no máximo 0,4 cláusulas em uf100 e 1,2 em uf250-03) e adotou-se a configuração base "
+         "(pc = 0,9, torneio 2, elitismo 1, pm = 1/n), mais simples e menos suscetível de "
+         "sobreajuste. A configuração final é: SA com T0 = 2,0, Tf = 0,01 e L = 10n; GA com "
+         "μ = 100, torneio 2, pc = 0,9 uniforme, pm = 1/n, elitismo 1 e NAHC em cada "
+         "descendente.")
+
+    if ga_tune is not None and not ga_tune.empty:
+        add_caption(doc, "Tabela 2: melhores combinações da grelha GA puro (1 execução por "
+                         "combinação, uf250-01, 10⁶ avaliações). A grelha completa tem 36 "
+                         "combinações.", keep_with_next=True, space_after=2)
+        xover_label = {"one": "1 ponto", "two": "2 pontos", "uniform": "uniforme"}
+        rows = []
+        for _, r in ga_tune.iterrows():
+            rows.append([str(int(r["pop"])), xover_label.get(r["xover"], r["xover"]),
+                         fmt(r["pm"], 3), f"{int(r['bestFit'])}/{int(r['m'])}",
+                         fmt(r["evalsAtBest"] / 1e6), fmt_thousands(r["totalCpuMs"], 0)])
+        add_table(doc, ["μ", "Crossover", "pm", "Fitness", "Aval.@melhor (M)", "CPU (ms)"],
+                  rows, [1.2, 2.4, 1.8, 2.2, 3.4, 2.8], font_size=7.8,
+                  aligns=["c", "c", "c", "c", "c", "c"])
+        add_caption(doc, "Fonte: results/tuning_ga.csv. Ordenado por fitness, avaliações até "
+                         "ao melhor e CPU.", space_before=1, space_after=5)
 
 
 def section_results(doc, data):
     doc.add_heading("6. Resultados", level=1)
     mean, std, nopt = data["mean"], data["std"], data["nopt"]
+    g = data["glob"]
+    sa, ga = g.loc["sa"], g.loc["ga"]
+    ga_uf100 = ", ".join(f"{int(nopt.loc[i, 'ga'])}/30" for i in INSTANCES[3:6])
+    ga_uf250 = ", ".join(f"{int(nopt.loc[i, 'ga'])}/30" for i in INSTANCES[6:9])
+    m_by_inst = data["final"].groupby("instance")["m"].first()
+    sa_other_gaps = [float(m_by_inst[i] - mean.loc[i, "sa"]) for i in INSTANCES[4:]]
 
     para(doc,
-         "A Tabela 2 apresenta a média e o desvio-padrão do melhor fitness das 30 execuções. "
+         "A Tabela 3 apresenta a média e o desvio-padrão do melhor fitness das 30 execuções. "
          "O SA foi o único algoritmo que atingiu 430 em todas as execuções em duas das três "
          "instâncias uf100 (uf100-01 e uf100-03) e 1065 em todas as 30 execuções em uf250-01. "
-         "Em uf100-02, uf250-02 e uf250-03 ficou a 0,07, 0,93 e 1,03 cláusulas do ótimo, em "
-         "média. O GA memético foi segundo: 91 em todas as execuções em uf20, 429,0–429,7 em "
-         "uf100 e 1062,0–1063,5 em uf250. Os algoritmos do trabalho 2 ficaram claramente "
-         "abaixo: o melhor deles (MSNAHC/MSVNA) tem gap médio de cerca de 3,8 cláusulas, o VNA "
-         "de 6,4 e o NAHC de 13,2.")
+         "Nas restantes, o gap médio do SA variou entre "
+         f"{fmt(min(sa_other_gaps))} e {fmt(max(sa_other_gaps))} cláusulas. O GA memético foi "
+         f"segundo: 91 em todas as execuções em uf20, médias de "
+         f"{fmt(mean.loc[INSTANCES[3:6], 'ga'].min())}–"
+         f"{fmt(mean.loc[INSTANCES[3:6], 'ga'].max())} em uf100 e "
+         f"{fmt(mean.loc[INSTANCES[6:9], 'ga'].min())}–"
+         f"{fmt(mean.loc[INSTANCES[6:9], 'ga'].max())} em uf250. Os algoritmos do trabalho 2 "
+         "ficaram claramente abaixo: o "
+         f"melhor deles (MSNAHC/MSVNA) tem gap médio de {fmt(g.loc['msnahc','mean_gap'])} e "
+         f"{fmt(g.loc['msvna','mean_gap'])} cláusulas, o VNA de "
+         f"{fmt(g.loc['vna','mean_gap'])} e o NAHC de {fmt(g.loc['nahc','mean_gap'])}.")
 
-    add_caption(doc, "Tabela 2: melhor fitness (média ± desvio-padrão) ao longo de 30 execuções "
+    add_caption(doc, "Tabela 3: melhor fitness (média ± desvio-padrão) ao longo de 30 execuções "
                      "independentes, por instância e algoritmo. A negrito, o melhor valor médio "
                      "de cada linha; as colunas do SA e do GA memético estão realçadas.",
                      keep_with_next=True, space_after=2)
@@ -456,14 +537,15 @@ def section_results(doc, data):
                      "1065 para uf20, uf100 e uf250, respetivamente.", space_before=1, space_after=5)
 
     para(doc,
-         "A Tabela 3 mostra o número de execuções que atingiram o ótimo. O SA atinge 30/30 em "
+         "A Tabela 4 mostra o número de execuções que atingiram o ótimo. O SA atinge 30/30 em "
          "uf20, uf100-01, uf100-03 e uf250-01, 28/30 em uf100-02 e ainda 2–3/30 em uf250-02/03. "
-         "O GA atinge 30/30 em uf20, 11–24/30 em uf100 e apenas 0–1/30 em uf250. Os algoritmos "
-         "do trabalho 2 nunca atingem o ótimo em uf250: MSNAHC, MSVNA, VNA e NAHC ficam todos "
-         "em 0/30 nas três instâncias. Em uf20, todos exceto o NAHC e o VNA atingem o ótimo em "
-         "todas as execuções.")
+         f"O GA atinge 30/30 em uf20, {ga_uf100} nas três instâncias uf100 (uf100-01, "
+         f"uf100-02 e uf100-03, respetivamente) e {ga_uf250} em uf250-01, uf250-02 e "
+         "uf250-03. Os algoritmos do trabalho 2 nunca atingem o ótimo em uf250: MSNAHC, MSVNA, "
+         "VNA e NAHC ficam todos em 0/30 nas três instâncias. Em uf20, todos exceto o NAHC e o "
+         "VNA atingem o ótimo em todas as execuções.")
 
-    add_caption(doc, "Tabela 3: número de execuções (de 30) que atingiram o ótimo m. A negrito, o "
+    add_caption(doc, "Tabela 4: número de execuções (de 30) que atingiram o ótimo m. A negrito, o "
                      "melhor valor de cada linha; as colunas do SA e do GA memético estão "
                      "realçadas.", keep_with_next=True, space_after=2)
     rows = []
@@ -492,54 +574,101 @@ def section_results(doc, data):
          "A Figura 1 confirma a separação: nas uf100, o SA está praticamente colado a 430 e o "
          "GA logo abaixo; nas uf250, o SA e o GA formam um grupo claramente acima do MSNAHC e "
          "do MSVNA, que por sua vez estão acima do VNA e do NAHC. A dispersão do SA é muito "
-         "pequena (desvio-padrão 0,00–0,49), enquanto o NAHC e o VNA apresentam caixas largas "
-         "e bigodes longos.")
+         f"pequena (desvio-padrão {fmt(std['sa'].min())}–{fmt(std['sa'].max())}), enquanto o "
+         "NAHC e o VNA apresentam caixas largas e bigodes longos.")
 
+    sa_best_means = data["evals_best"]["sa"] / 1e6
+    sa_max_best = (data["final"][data["final"]["algorithm"] == "sa"]["evalsAtBest"].max()
+                   / 1e6)
     para(doc,
-         "A Tabela 4 resume o desempenho global. O SA tem o menor gap médio (0,23 cláusulas), "
-         "o maior número de ótimos (213/270) e o melhor rank médio (1,50); o GA é segundo "
-         "(0,88, 127/270, 2,17). O MSNAHC e o MSVNA têm ranks 3,06 e 3,28 e gaps de 3,76 e "
-         "3,83; o VNA (5,00; 6,43) e o NAHC (6,00; 13,25) fecham a tabela. Em tempo total, o "
-         "SA (731 ms) e o GA (928 ms) são comparáveis ao MSVNA (929 ms) e mais rápidos do que "
-         "o MSNAHC (2228 ms); o NAHC (155 ms) e o VNA (201 ms) são mais rápidos, mas com "
-         "qualidade muito inferior. O GA é o que atinge o seu melhor valor mais cedo (0,58 M "
-         "avaliações em média, 134 ms), mas depois estagna; o SA continua a melhorar até cerca "
-         "de 2,5–4 M avaliações.")
+         "A Tabela 5 resume o desempenho global. O SA tem o menor gap médio "
+         f"({fmt(sa['mean_gap'])} cláusulas; IC 95% [{fmt(sa['gap_ci_low'])}; "
+         f"{fmt(sa['gap_ci_high'])}]), o maior número de ótimos ({int(sa['total_opt'])}/270) "
+         f"e o melhor rank médio ({fmt(sa['mean_rank'])}); o GA é segundo "
+         f"({fmt(ga['mean_gap'])}, {int(ga['total_opt'])}/270, {fmt(ga['mean_rank'])}). O "
+         f"MSNAHC e o MSVNA têm ranks {fmt(g.loc['msnahc','mean_rank'])} e "
+         f"{fmt(g.loc['msvna','mean_rank'])} e gaps de {fmt(g.loc['msnahc','mean_gap'])} e "
+         f"{fmt(g.loc['msvna','mean_gap'])}; o VNA ({fmt(g.loc['vna','mean_rank'])}; "
+         f"{fmt(g.loc['vna','mean_gap'])}) e o NAHC ({fmt(g.loc['nahc','mean_rank'])}; "
+         f"{fmt(g.loc['nahc','mean_gap'])}) fecham a tabela. Em tempo total, o SA "
+         f"({fmt_thousands(sa['mean_cpu'], 0)} ms) e o GA "
+         f"({fmt_thousands(ga['mean_cpu'], 0)} ms) são mais rápidos do que o MSNAHC "
+         f"({fmt_thousands(g.loc['msnahc','mean_cpu'], 0)} ms) e comparáveis ao MSVNA "
+         f"({fmt_thousands(g.loc['msvna','mean_cpu'], 0)} ms); o NAHC e o VNA são mais rápidos, "
+         "mas com qualidade muito inferior. Entre os algoritmos competitivos, o GA é o que "
+         f"atinge o seu melhor valor mais cedo ({fmt_m(ga['mean_evals_best'] / 1e6)} M "
+         "avaliações em média), mas depois estagna; o "
+         f"SA continua a melhorar, em média, até {fmt(sa_best_means.loc[INSTANCES[3:]].min())}–"
+         f"{fmt(sa_best_means.max())} M avaliações em uf100/uf250 (máximo individual "
+         f"{fmt(sa_max_best)} M).")
 
-    add_caption(doc, "Tabela 4: resumo global por algoritmo (médias sobre as 9 instâncias). "
-                     "Gap = m − fitness; rank médio = rank de Friedman; avaliações e CPU até ao "
-                     "melhor valor. A negrito, os melhores valores de qualidade e o menor número "
-                     "de avaliações até ao melhor valor.", keep_with_next=True, space_after=2)
+    add_caption(doc, "Tabela 5: resumo global por algoritmo (médias sobre as 9 instâncias). "
+                     "Gap = m − fitness, com IC bootstrap a 95%; rank médio = rank de Friedman; "
+                     "uso do orçamento = avaliações totais / 10⁷; AUC = fração média de "
+                     "cláusulas satisfeitas nos 100 pontos de controlo. A negrito, os melhores "
+                     "valores de qualidade; a AUC mais alta está também realçada.",
+                     keep_with_next=True, space_after=2)
     rows = []
     for a in ALGOS:
-        g = data["glob"].loc[a]
-        rows.append([LABELS[a], fmt(g["mean_fit"]), fmt(g["mean_gap"]),
-                     f"{int(g['total_opt'])}/270", fmt(g["mean_rank"]),
-                     fmt_m(g["mean_evals_best"] / 1e6), fmt_thousands(g["mean_cpu"], 1)])
+        gg = data["glob"].loc[a]
+        rows.append([
+            LABELS[a],
+            f"{fmt(gg['mean_gap'])} [{fmt(gg['gap_ci_low'])}; {fmt(gg['gap_ci_high'])}]",
+            f"{int(gg['total_opt'])}/270", fmt(gg["mean_rank"]),
+            fmt_m(gg["mean_evals_best"] / 1e6),
+            fmt_thousands(gg["mean_cpu"], 1),
+            fmt(gg["mean_budget_pct"]),
+            fmt(gg["auc"], 4),
+        ])
     t = add_table(doc,
-                  ["Algoritmo", "Fitness médio", "Gap médio", "Ótimos/270", "Rank médio",
-                   "Aval.@melhor (M)", "CPU total (ms)"],
-                  rows, [2.4, 2.5, 2.0, 2.0, 1.9, 2.8, 3.0], font_size=8)
-    for j in range(1, 5):
-        bold_cell(t, 5, j)  # linha do SA
-    bold_cell(t, 6, 5)      # GA, avaliações ate ao melhor
-    add_caption(doc, "Fonte: results/summary.csv e results/global_summary.csv. Tempos numa "
-                     "única thread; a comparação principal é feita em avaliações.", space_before=1, space_after=5)
+                  ["Algoritmo", "Gap médio [IC 95%]", "Ótimos/270", "Rank médio",
+                   "Aval.@melhor (M)", "CPU total (ms)", "Uso orç. (%)", "AUC"],
+                  rows, [2.0, 3.4, 1.5, 1.3, 2.2, 2.4, 1.8, 1.4], font_size=7.8)
+    for j in range(1, 4):
+        bold_cell(t, 5, j)  # linha do SA: gap, otimos, rank
+    best_auc = data["glob"]["auc"].idxmax()
+    bold_cell(t, ALGOS.index(best_auc) + 1, 7)
+    add_caption(doc, "Fonte: results/summary.csv, results/global_summary.csv e "
+                     "results/run_metrics.csv. Tempos numa única thread; a comparação "
+                     "principal é feita em avaliações.", space_before=1, space_after=5)
+
+    n_runs = len(data["final"])
+    n_bad = int(data["conv_check"]["bad"].sum())
+    para(doc,
+         f"Nenhuma das {n_runs} execuções excedeu o orçamento de 10⁷ avaliações. A "
+         f"consistência das curvas foi verificada executação a execução: o primeiro ponto de "
+         f"controlo que atinge o melhor final nunca é anterior a evalsAtBest; o número de "
+         f"violações é {n_bad}. A AUC da Tabela 5 usa os 100 pontos de controlo e permite "
+         "comparar o comportamento anytime sem depender do valor final.")
 
     add_figure(doc, PLOTS / "conv_main.png", 17.0,
                "Figura 2: melhor fitness médio ao longo das avaliações (escala logarítmica) em "
                "uf100-01, uf250-01 e uf250-03. A média é calculada sobre as 30 execuções; cada "
                "curva mostra o melhor valor encontrado até cada ponto de controlo.")
 
+    conv = data["conv"]
+    ga_250_01_1e6 = curve_at(conv, "uf250-01", "ga", 1_000_000)
+    sa_250_01_1e6 = curve_at(conv, "uf250-01", "sa", 1_000_000)
+    sa_250_01_3e6 = curve_at(conv, "uf250-01", "sa", 3_000_000)
+    ga_250_01_3e6 = curve_at(conv, "uf250-01", "ga", 3_000_000)
+    sa_250_01_end = curve_at(conv, "uf250-01", "sa", 10_000_000)
+    ga_250_01_end = curve_at(conv, "uf250-01", "ga", 10_000_000)
+    ga_250_03_3e6 = curve_at(conv, "uf250-03", "ga", 3_000_000)
+    sa_250_03_3e6 = curve_at(conv, "uf250-03", "sa", 3_000_000)
+    sa_250_03_end = curve_at(conv, "uf250-03", "sa", 10_000_000)
+    ga_250_03_end = curve_at(conv, "uf250-03", "ga", 10_000_000)
+    ga_100_01_1e6 = curve_at(conv, "uf100-01", "ga", 1_000_000)
+    sa_100_01_best = data["evals_best"].loc["uf100-01", "sa"] / 1e6
     para(doc,
-         "A dinâmica é bem visível nos pontos de controlo. Em uf250-01, a 10⁵ avaliações o GA "
-         "está em 1051,1 e o SA em 1015,1; a 10⁶, o GA está em 1063,2 e o SA em 1030,9; a "
-         "3×10⁶, o SA sobe para 1060,6 e o GA estagna em 1063,5; a 10⁷, o SA atinge 1065,0 e o "
-         "GA fica em 1063,5. Em uf250-03 o padrão repete-se: o GA lidera até cerca de 3×10⁶ "
-         "(1061,9 contra 1058,7), mas o SA termina em 1064,0 contra 1062,0. O SA paga o custo "
+         "A dinâmica é bem visível nos pontos de controlo. Em uf250-01, a 10⁶ avaliações o GA "
+         f"está em {fmt(ga_250_01_1e6)} e o SA em {fmt(sa_250_01_1e6)}; a 3×10⁶, o SA sobe "
+         f"para {fmt(sa_250_01_3e6)} e o GA está em {fmt(ga_250_01_3e6)}; a 10⁷, o SA atinge "
+         f"{fmt(sa_250_01_end)} e o GA fica em {fmt(ga_250_01_end)}. Em uf250-03 o padrão "
+         f"repete-se: a 3×10⁶ o GA tem {fmt(ga_250_03_3e6)} contra {fmt(sa_250_03_3e6)} do SA, "
+         f"mas termina em {fmt(ga_250_03_end)} contra {fmt(sa_250_03_end)}. O SA paga o custo "
          "de explorar no início e recupera no fim; o GA converge depressa e estagna. Em "
-         "uf100-01, o GA chega a 429,3 em 10⁶ avaliações e aí fica, enquanto o SA só atinge "
-         "430,0 no fim do orçamento.")
+         f"uf100-01, o GA chega a {fmt(ga_100_01_1e6)} em 10⁶ avaliações e aí fica, enquanto o "
+         f"SA atinge 430,0 em média aos {fmt(sa_100_01_best)} M de avaliações.")
 
 
 def section_stats(doc, data):
@@ -551,36 +680,52 @@ def section_stats(doc, data):
          "Friedman (9 blocos = instâncias, 6 algoritmos) e o teste de Wilcoxon signed-rank para "
          "os pares, também com correção de Holm e rank-biserial. O nível de significância foi "
          "α = 0,05.")
+    kw = data["kw"]
+    fr = data["friedman"].iloc[0]
+    h_min, h_max = float(kw["H"].min()), float(kw["H"].max())
+    eps_min, eps_max = float(kw["epsilon2"].min()), float(kw["epsilon2"].max())
+    p_max = float(kw["p_value"].max())
+    p_claim = "p < 10⁻¹⁸" if p_max < 1e-18 else f"p ≤ {fmt_p(p_max)}"
+    g = data["glob"]
     para(doc,
-         "O Kruskal-Wallis rejeitou a hipótese nula em todas as instâncias (H entre 96,6 e "
-         "166,3; p < 10⁻¹⁸). O Friedman também rejeitou a hipótese nula (H = 41,28; "
-         "p = 8,2 × 10⁻⁸), com os ranks médios da Tabela 4: SA 1,50, GA 2,17, MSNAHC 3,06, "
-         "MSVNA 3,28, VNA 5,00 e NAHC 6,00. Estes resultados confirmam que os seis algoritmos "
-         "não são equivalentes.")
+         f"O Kruskal-Wallis rejeitou a hipótese nula em todas as instâncias (H entre "
+         f"{fmt(h_min)} e {fmt(h_max)}; {p_claim}), com ε² entre {fmt(eps_min)} e "
+         f"{fmt(eps_max)}. O Friedman também rejeitou a hipótese nula (H = {fmt(fr['statistic'])}; "
+         f"p = {fmt_p(fr['p_value'])}; W de Kendall = {fmt(fr['kendall_w'], 3)}), com os ranks "
+         f"médios da Tabela 5: SA {fmt(g.loc['sa','mean_rank'])}, "
+         f"GA {fmt(g.loc['ga','mean_rank'])}, MSNAHC {fmt(g.loc['msnahc','mean_rank'])}, "
+         f"MSVNA {fmt(g.loc['msvna','mean_rank'])}, VNA {fmt(g.loc['vna','mean_rank'])} e "
+         f"NAHC {fmt(g.loc['nahc','mean_rank'])}. Estes resultados confirmam que os seis "
+         "algoritmos não são equivalentes.")
 
-    add_caption(doc, "Tabela 5: teste de Kruskal-Wallis por instância (6 grupos, 30 observações "
-                     "por grupo). Fonte: results/kruskal.csv.",
+    add_caption(doc, "Tabela 6: teste de Kruskal-Wallis por instância (6 grupos, 30 observações "
+                     "por grupo), com ε² como tamanho de efeito. Fonte: results/kruskal.csv.",
                 keep_with_next=True, space_after=2)
-    rows = [[r["instance"], fmt(r["H"]), fmt_p(r["p_value"])] for _, r in data["kw"].iterrows()]
-    t = add_table(doc, ["Instância", "H", "p"], rows, [3.0, 2.5, 3.0], font_size=8)
+    rows = [[r["instance"], fmt(r["H"]), fmt_p(r["p_value"]), fmt(r["epsilon2"], 3)]
+            for _, r in kw.iterrows()]
+    t = add_table(doc, ["Instância", "H", "p", "ε²"], rows, [3.0, 2.3, 2.8, 2.0], font_size=8)
     keep_table_together(t)
 
+    sig_rows = significance_counts(data["mw"])
+    sig = {a: (w, tt, l) for a, w, tt, l in sig_rows}
     para(doc,
-         "A Tabela 6 quantifica as comparações por instância: para cada par, conta em quantas "
+         "A Tabela 7 quantifica as comparações por instância: para cada par, conta em quantas "
          "das 9 instâncias a diferença é significativa (p Holm ≤ 0,05) e em que sentido. O SA "
          "vence significativamente todos os adversários nas 6 instâncias uf100/uf250; em uf20, "
          "empata com o GA, o MSNAHC e o MSVNA (todos no ótimo) e vence o VNA e o NAHC. O GA "
          "vence significativamente os quatro algoritmos do trabalho 2 nas 6 instâncias "
          "uf100/uf250; em uf20, empata com o MSNAHC e o MSVNA e vence o VNA e o NAHC. O MSNAHC "
-         "e o MSVNA não se distinguem entre si (9 empates), mas ambos vencem o VNA e o NAHC em "
-         "8–9 instâncias; o VNA é significativamente melhor do que o NAHC em todas as 9 "
-         "instâncias.", space_before=4)
+         f"e o MSVNA não se distinguem em {sig['MSNAHC vs MSVNA'][1]} das 9 instâncias (o "
+         f"MSNAHC vence apenas em uf250-02), mas ambos vencem o VNA e o NAHC em "
+         f"{sig['MSNAHC vs VNA'][0]} e {sig['MSNAHC vs NAHC'][0]} instâncias; o VNA é "
+         f"significativamente melhor do que o NAHC em {sig['VNA vs NAHC'][0]} instâncias.",
+         space_before=4)
 
-    add_caption(doc, "Tabela 6: número de instâncias (de 9) em que o primeiro algoritmo vence, "
+    add_caption(doc, "Tabela 7: número de instâncias (de 9) em que o primeiro algoritmo vence, "
                      "empata ou perde, com base no Mann-Whitney por instância e Holm "
                      "(α = 0,05). A negrito, as vitórias do SA e do GA memético.",
                      keep_with_next=True, space_after=2)
-    rows = significance_counts(data["mw"])
+    rows = sig_rows
     t = add_table(doc, ["Comparação", "Vence", "Empate / n.s.", "Perde"],
                   [[a, str(w), str(tt), str(l)] for a, w, tt, l in rows],
                   [5.2, 1.8, 2.4, 1.8], font_size=7.8)
@@ -591,21 +736,87 @@ def section_stats(doc, data):
     add_caption(doc, "Fonte: results/mannwhitney.csv. 'n.s.' = não significativo após Holm.",
                 space_before=1, space_after=5)
 
+    eff_ga = effect_for(data["effects"], "sa", "ga")
+    eff_ms = [effect_for(data["effects"], "sa", b) for b in ("msnahc", "msvna")]
+    eff_old = [effect_for(data["effects"], "sa", b) for b in ("vna", "nahc")]
+    def signed(x):
+        return f"{x:+.2f}".replace(".", ",")
+    med_ms = [e["median_instance_delta"] for e in eff_ms]
+    med_p2 = [eff_old[0]["median_instance_delta"], eff_old[1]["median_instance_delta"]]
+    med_p2_txt = (f"{signed(med_p2[0])}" if abs(med_p2[0] - med_p2[1]) < 1e-9
+                  else f"{signed(min(med_p2))} a {signed(max(med_p2))}")
+    med_ms_txt = (f"{signed(med_ms[0])}" if abs(med_ms[0] - med_ms[1]) < 1e-9
+                  else f"{signed(min(med_ms))} a {signed(max(med_ms))}")
+    txt = (
+        "A Tabela 8 quantifica a magnitude das diferenças. Quando se agrupam as 270 "
+        "execuções, o δ de Cliff do SA é "
+        f"{signed(eff_old[0]['pooled_cliffs_delta'])} contra o VNA e "
+        f"{signed(eff_old[1]['pooled_cliffs_delta'])} contra o NAHC, "
+        f"{signed(min(e['pooled_cliffs_delta'] for e in eff_ms))} a "
+        f"{signed(max(e['pooled_cliffs_delta'] for e in eff_ms))} contra o MSNAHC/MSVNA e "
+        f"{signed(eff_ga['pooled_cliffs_delta'])} contra o GA. Estes valores agrupados são "
+        "atenuados pelos empates de uf20, onde as execuções que atingem o ótimo contribuem "
+        "com δ = 0. A mediana por instância é "
+        f"{med_p2_txt} contra o VNA e o NAHC, {med_ms_txt} contra o MSNAHC/MSVNA e "
+        f"{signed(eff_ga['median_instance_delta'])} contra o GA. Nas seis instâncias "
+        "decisivas (uf100/uf250), o δ do SA contra o GA varia entre "
+        f"{fmt(eff_ga['min_nonzero_delta'])} e {fmt(eff_ga['max_nonzero_delta'])}, e contra "
+        "os quatro algoritmos do P2 entre "
+        f"{fmt(min(e['min_nonzero_delta'] for e in eff_ms + eff_old))} e "
+        f"{fmt(max(e['max_nonzero_delta'] for e in eff_ms + eff_old))}. As diferenças são, "
+        "por isso, grandes precisamente nas instâncias que separam os algoritmos."
+    )
+    para(doc, txt)
+
+    add_caption(doc, "Tabela 8: tamanho de efeito do SA face a cada adversário. δ agrupado usa "
+                     "as 270 execuções; a mediana e o intervalo são calculados sobre as 9 "
+                     "instâncias (excluindo δ = 0 no intervalo não nulo). δ > 0 favorece o SA.",
+                     keep_with_next=True, space_after=2)
+    rows = []
+    for b in ["ga", "msnahc", "msvna", "vna", "nahc"]:
+        e = effect_for(data["effects"], "sa", b)
+        if abs(e["min_nonzero_delta"] - e["max_nonzero_delta"]) < 1e-12:
+            rng = fmt(e["min_nonzero_delta"])
+        else:
+            rng = f"{fmt(e['min_nonzero_delta'])}–{fmt(e['max_nonzero_delta'])}"
+        rows.append([f"SA vs {LABELS[b]}", f"{e['pooled_cliffs_delta']:+.2f}".replace(".", ","),
+                     f"{e['median_instance_delta']:+.2f}".replace(".", ","), rng])
+    add_table(doc, ["Comparação", "δ agrupado", "δ mediano", "δ não nulo (min–max)"],
+              rows, [3.6, 2.2, 2.2, 3.6], font_size=8,
+              aligns=["l", "c", "c", "c"])
+    add_caption(doc, "Fonte: results/effect_sizes.csv.", space_before=1, space_after=5)
+
+    wx = data["wilcoxon"]
+    sa_counts = {}
+    for b in ["ga", "msnahc", "msvna", "vna", "nahc"]:
+        dif = data["mean"]["sa"] - data["mean"][b]
+        sa_counts[b] = (int((dif > 0).sum()), int((dif == 0).sum()), int((dif < 0).sum()))
+    no_pair_holm = bool((wx["p_holm"] > 0.05).all())
+    raw_sa = {}
+    for b in ["ga", "msnahc", "msvna", "vna", "nahc"]:
+        row = wx[((wx["a"] == "sa") & (wx["b"] == b)) |
+                 ((wx["a"] == b) & (wx["b"] == "sa"))].iloc[0]
+        raw_sa[b] = float(row["p_raw"])
     para(doc,
-         "A Tabela 7 apresenta o teste de Wilcoxon sobre as médias por instância. O SA nunca "
+         "A Tabela 9 apresenta o teste de Wilcoxon sobre as médias por instância. O SA nunca "
          "foi pior do que qualquer adversário (rank-biserial = +1 em todas as comparações): "
-         "venceu o VNA e o NAHC nas 9 instâncias e o GA, o MSNAHC e o MSVNA em 6, com 3 "
-         "empates. Ainda assim, nenhum par atinge 0,05 depois de Holm. Com N = 9 blocos, o "
-         "menor p bicaudal possível é 0,0039 e a correção de Holm para 15 comparações exige "
-         "p < 0,0033; quando há empates, o teste descarta os zeros e reduz N para 6, pelo que "
-         "o mínimo sobe para 0,031. O teste global tem, por isso, pouca potência. Este "
-         "resultado não contraria os testes por instância: é uma limitação do número de "
-         "instâncias, não evidência de equivalência. Sem correção de Holm, o SA vs GA e o SA "
-         "vs MSNAHC/MSVNA têm p = 0,031, e o SA vs NAHC/VNA tem p = 0,0039. Os testes por "
-         "instância, com 30 observações por grupo, são a evidência mais granular e são "
+         f"venceu o VNA e o NAHC em {sa_counts['vna'][0]}/9 e {sa_counts['nahc'][0]}/9 "
+         f"instâncias, e o GA, o MSNAHC e o MSVNA em {sa_counts['ga'][0]}/9, "
+         f"{sa_counts['msnahc'][0]}/9 e {sa_counts['msvna'][0]}/9, com "
+         f"{sa_counts['ga'][1]} empates. "
+         + ("Ainda assim, nenhum par atinge 0,05 depois de Holm. " if no_pair_holm else
+            "Alguns pares sobrevivem a Holm. ") +
+         "Com N = 9 blocos, o menor p bicaudal possível é 0,0039 e a correção de Holm para 15 "
+         "comparações exige p < 0,0033; quando há empates, o teste descarta os zeros e reduz N "
+         "para 6, pelo que o mínimo sobe para 0,031. O teste global tem, por isso, pouca "
+         "potência. Este resultado não contraria os testes por instância: é uma limitação do "
+         "número de instâncias, não evidência de equivalência. Sem correção de Holm, o SA vs "
+         f"GA e o SA vs MSNAHC/MSVNA têm p = {fmt_p(max(raw_sa['ga'], raw_sa['msnahc'], raw_sa['msvna']))}, "
+         f"e o SA vs NAHC/VNA tem p = {fmt_p(min(raw_sa['nahc'], raw_sa['vna']))}. Os testes "
+         "por instância, com 30 observações por grupo, são a evidência mais granular e são "
          "consistentes com o Friedman.")
 
-    add_caption(doc, "Tabela 7: teste de Wilcoxon signed-rank sobre as médias por instância "
+    add_caption(doc, "Tabela 9: teste de Wilcoxon signed-rank sobre as médias por instância "
                      "(9 blocos), com correção de Holm. r = rank-biserial (positivo favorece o "
                      "primeiro algoritmo).", keep_with_next=True, space_after=2)
     wx = data["wilcoxon"]
@@ -634,17 +845,17 @@ def section_ablation(doc, abl):
         return
     para(doc,
          "Para isolar o contributo da procura local, comparou-se o GA puro (sem NAHC) com o GA "
-         "memético (com NAHC em cada descendente), com o mesmo orçamento de 10⁶ avaliações, 10 "
+         "memético (com NAHC em cada descendente), com o mesmo orçamento de 10⁶ avaliações, 30 "
          "execuções por instância e os mesmos operadores genéticos. As instâncias foram "
-         "uf100-01, uf250-01 e uf250-03. A Tabela 8 mostra os resultados.")
-    add_caption(doc, "Tabela 8: ablação do GA puro versus GA memético (10⁶ avaliações, 10 "
+         "uf100-01, uf250-01 e uf250-03. A Tabela 10 mostra os resultados.")
+    add_caption(doc, "Tabela 10: ablação do GA puro versus GA memético (10⁶ avaliações, 30 "
                      "execuções por instância).", keep_with_next=True, space_after=2)
     rows = []
     for _, r in abl.iterrows():
         rows.append([r["instance"],
                      f"{fmt(r['pure_mean'])} ± {fmt(r['pure_std'])}",
                      f"{fmt(r['mem_mean'])} ± {fmt(r['mem_std'])}",
-                     f"{int(r['pure_opt'])}/10", f"{int(r['mem_opt'])}/10",
+                     f"{int(r['pure_opt'])}/30", f"{int(r['mem_opt'])}/30",
                      fmt_thousands(r["pure_cpu"], 0), fmt_thousands(r["mem_cpu"], 0)])
     t = add_table(doc,
                   ["Instância", "GA puro", "GA memético", "Ótimos puro", "Ótimos mem.",
@@ -655,48 +866,69 @@ def section_ablation(doc, abl):
     keep_table_together(t)
     add_caption(doc, "Fonte: results/ablation_pure.csv e results/ablation_memetic.csv.",
                 space_before=1, space_after=5)
+    pure_opt = int(abl["pure_opt"].sum())
+    mem_opt = int(abl["mem_opt"].sum())
+    ratios = (abl["pure_cpu"] / abl["mem_cpu"]).to_numpy()
+    diffs = (abl["mem_mean"] - abl["pure_mean"]).to_numpy()
     para(doc,
-         "O GA puro fica claramente abaixo do memético em todas as instâncias e nunca atinge o "
-         "ótimo, enquanto o memético atinge 4/10 ótimos em uf100-01 e fica muito próximo nas "
-         "restantes. A diferença é particularmente grande em uf250-03, onde o GA puro estagna "
-         "num patamar semelhante ao das melhores variantes multistart do trabalho 2. O GA puro "
-         "é também muito mais lento: cada descendente é avaliado de raiz, enquanto a procura "
-         "local usa avaliação incremental. A ablação confirma que o desempenho do GA memético "
-         "se deve sobretudo à procura local; sem ela, o GA não é competitivo.")
+         f"O GA puro fica abaixo do memético em todas as instâncias e atinge "
+         f"{pure_opt}/90 ótimos, contra {mem_opt}/90 do memético. A diferença de qualidade "
+         f"é de {fmt(diffs.min())}–{fmt(diffs.max())} cláusulas, sendo maior nas duas "
+         "instâncias uf250. O GA puro é também muito mais lento "
+         f"({fmt(ratios.min(), 0)}–{fmt(ratios.max(), 0)}× nesta ablação): ambos usam "
+         "reposição incremental, mas os descendentes do GA puro estão muito afastados da "
+         "atribuição corrente, pelo que cada avaliação repõe cerca de n/2 bits; no memético, "
+         "a procura local consome o orçamento em flips simples e, em uf100-01, termina cedo "
+         "ao atingir o ótimo. O tempo mistura, por isso, custo por avaliação e número de "
+         "avaliações efetivamente realizadas; a ablação confirma que o desempenho do GA "
+         "memético se deve sobretudo à procura local.")
 
 
-def section_discussion(doc):
+def section_discussion(doc, data):
     doc.add_heading("9. Discussão", level=1)
+    g = data["glob"]
+    sa, ga = g.loc["sa"], g.loc["ga"]
+    mean = data["mean"]
+    sa_gap_250 = [float(data["final"].groupby("instance")["m"].first()[i] - mean.loc[i, "sa"])
+                  for i in INSTANCES[6:]]
+    p2_gap_250 = (mean.loc[INSTANCES[6:], "sa"] - mean.loc[INSTANCES[6:], "msnahc"]).mean()
     para(doc,
          "O SA foi o melhor algoritmo em qualidade, robustez e número de ótimos. A explicação "
          "está na combinação de três fatores: a vizinhança de 1 bit é barata e adequada ao "
          "MAXSAT; a aceitação de Metropolis permite abandonar ótimos locais no início; e o "
          "arrefecimento lento, com 10n avaliações por patamar, dá tempo para a procura "
          "equilibrar em cada temperatura. O resultado mais notável é uf250-01, onde o SA atinge "
-         "1065 em todas as 30 execuções; em uf250-02/03 fica a menos de 1,1 cláusulas do ótimo. "
-         "O SA também é competitivo em tempo: 731 ms em média, contra 2228 ms do MSNAHC, com "
-         "qualidade muito superior.")
+         "1065 em todas as 30 execuções; em uf250-02/03 fica a "
+         f"{fmt(min(sa_gap_250))}–{fmt(max(sa_gap_250))} cláusulas do ótimo. O SA também é "
+         f"competitivo em tempo: {fmt_thousands(sa['mean_cpu'], 0)} ms em média, contra "
+         f"{fmt_thousands(g.loc['msnahc','mean_cpu'], 0)} ms do MSNAHC, com qualidade muito "
+         "superior.")
     para(doc,
          "O GA memético foi segundo. A procura local dá-lhe uma convergência inicial muito "
-         "rápida — atinge o seu melhor valor em 0,58 M avaliações em média, o menor de todos — "
-         "mas a população perde diversidade e o GA estagna; a partir de ~1 M avaliações, as "
-         "curvas da Figura 2 ficam planas. Em uf250, o GA comporta-se como um multistart NAHC "
-         "com recombinação: é melhor do que o MSNAHC e o MSVNA, mas raramente chega a 1065. O "
+         "rápida — atinge o seu melhor valor cedo, em média — mas depois estagna; a partir de "
+         "cerca de 1 M avaliações, as curvas da Figura 2 ficam quase planas. O padrão é "
+         "consistente com perda de diversidade da população, embora essa perda não tenha sido "
+         "medida diretamente. Em uf250, o GA comporta-se como um multistart NAHC com "
+         "recombinação: é melhor do que o MSNAHC e o MSVNA, mas raramente chega a 1065. O "
          "crossover uniforme e a mutação pm = 1/n preservam alguma diversidade, mas não "
          "suficiente para explorar as bacias mais profundas nas 10⁷ avaliações.")
     para(doc,
          "Os algoritmos do trabalho 2 confirmam a hierarquia esperada. O MSNAHC e o MSVNA são "
          "os melhores do lote, mas reiniciam sempre de uma solução aleatória e desperdiçam "
          "avaliações; o VNA explora vizinhanças de 2 e 3 bits, que são caras e não compensam; o "
-         "NAHC é o mais fraco. O SA e o GA melhoram os melhores valores do trabalho 2 em cerca "
-         "de 7–10 cláusulas em uf250, uma diferença grande para instâncias deste tamanho.")
+         "NAHC é o mais fraco. O SA melhora o melhor valor médio do trabalho 2 em uf250 em "
+         f"cerca de {fmt(p2_gap_250)} cláusulas, uma diferença grande para instâncias deste "
+         "tamanho.")
     para(doc,
-         "Em termos de compromisso qualidade/tempo, o SA e o GA são Pareto-dominantes face ao "
-         "MSNAHC e ao MSVNA: têm melhor qualidade e tempo total semelhante ou inferior. O NAHC "
-         "e o VNA são mais rápidos, mas a diferença de qualidade é demasiado grande para os "
-         "tornar competitivos. A comparação principal é feita em avaliações, como pede o "
-         "enunciado; os tempos dependem da implementação e favorecem os métodos baseados em "
-         "flips incrementais (SA, NAHC e GA memético) face à avaliação de raiz do GA puro.")
+         "Em termos de compromisso qualidade/tempo, o SA é Pareto-dominante face ao MSNAHC e ao "
+         "MSVNA: tem melhor qualidade, menos tempo e menos avaliações totais. O GA tem melhor "
+         "qualidade e é mais rápido do que o MSNAHC, mas usa mais avaliações do que o SA e o "
+         "seu tempo é semelhante ao do MSVNA; não é, por isso, Pareto-dominante face a este "
+         "último. O NAHC e o VNA são mais rápidos, mas a diferença de qualidade é demasiado "
+         "grande para os tornar competitivos. A comparação principal é feita em avaliações, "
+         "como pede o enunciado; os tempos dependem da implementação e favorecem os métodos "
+         "que fazem poucos flips por avaliação (SA, NAHC e GA memético) face ao GA puro, cujos "
+         "descendentes obrigam a repor muitos bits de cada vez.")
     doc.add_heading("9.1 Ameaças à validade", level=2)
     bullet(doc,
            " o fitness é o número de cláusulas satisfeitas e o orçamento é em avaliações da "
@@ -704,9 +936,12 @@ def section_discussion(doc):
            "e da máquina, pelo que não são usados como critério principal.",
            bold_prefix="Validade de constructo:")
     bullet(doc,
-           " os seeds são fixos e comuns a todos os algoritmos, e há uma execução de "
-           "aquecimento; a única diferença entre execuções é o algoritmo. A avaliação "
-           "incremental foi validada contra a avaliação completa.",
+           " os seeds iniciais são comuns a todos os algoritmos, mas cada algoritmo consome o "
+           "gerador de números aleatórios de forma diferente; as trajetórias não são "
+           "emparelhadas e os testes tratam os grupos como independentes. A avaliação "
+           "incremental foi validada por um autoteste que compara fit, cnt, delta e flip com "
+           "uma avaliação completa em todas as instâncias (270 reposições de atribuição e "
+           "5550 flips).",
            bold_prefix="Validade interna:")
     bullet(doc,
            " as conclusões referem-se a nove instâncias uf* satisfazíveis com n ≤ 250; não "
@@ -716,10 +951,10 @@ def section_discussion(doc):
            bold_prefix="Validade externa:")
     bullet(doc,
            " usaram-se testes não paramétricos adequados a distribuições discretas, correção "
-           "de Holm para comparações múltiplas e tamanhos de efeito. A baixa potência do "
-           "Wilcoxon com 9 blocos foi explicitamente discutida; as conclusões assentam também "
-           "nos testes por instância. Os tempos foram medidos numa única máquina e numa única "
-           "thread, com ruído de JIT e de sistema.",
+           "de Holm para comparações múltiplas, tamanhos de efeito e intervalos de confiança "
+           "bootstrap. A baixa potência do Wilcoxon com 9 blocos foi explicitamente discutida; "
+           "as conclusões assentam também nos testes por instância. Os tempos foram medidos "
+           "numa única máquina e numa única thread, com ruído de JIT e de sistema.",
            bold_prefix="Validade de conclusão:")
 
 
@@ -747,6 +982,7 @@ def section_reproducibility(doc):
          "a execução completa do estudo são:")
     code_block(doc, [
         "javac -encoding UTF-8 -d out src/*.java",
+        "java -cp out Main selftest --dir instances",
         "java -cp out Main all --dir instances --runs 30 --evals 10000000 --warmup 1 \\",
         "  --sa-t0 2.0 --sa-tf 0.01 --sa-len-n 10 \\",
         "  --ga-pop 100 --ga-xover uniform --ga-pc 0.9 --ga-pm 0 --ga-tour 2 \\",
@@ -754,23 +990,32 @@ def section_reproducibility(doc):
         "python scripts/analyze.py",
     ])
     para(doc,
-         "Os resultados brutos, as tabelas e as figuras estão em results/; o script "
-         "scripts/make_report.py reconstrói este documento. A ablação usa --ga-local 0 e "
-         "--ga-local 1, com --evals 1000000 --runs 10 --instances "
-         "uf100-01,uf250-01,uf250-03. Os seeds são 12345 + r (r = 0, …, 29) e o aquecimento "
-         "usa 987654.", space_before=3)
+         "O comando de autoteste verifica a avaliação incremental em todas as instâncias. O "
+         "script scripts/reproduce.ps1 executa a compilação, o autoteste, a experiência final, "
+         "a ablação, a análise, as figuras e a conversão para PDF; as dependências Python "
+         "estão em scripts/requirements.txt. A ablação usa --ga-local 0 e --ga-local 1, com "
+         "--evals 1000000 --runs 30 --instances uf100-01,uf250-01,uf250-03. Os seeds são "
+         "12345 + r (r = 0, …, 29) e o aquecimento usa 987654.", space_before=3)
 
 
-def section_conclusion(doc):
+def section_conclusion(doc, data):
     doc.add_heading("11. Conclusão", level=1)
+    g = data["glob"]
+    sa, ga = g.loc["sa"], g.loc["ga"]
     para(doc,
          "O SA e o GA memético cumpriram o objetivo do trabalho 3 e superaram claramente os "
          "quatro algoritmos do trabalho 2 nas instâncias uf100 e uf250. O SA foi o melhor "
-         "algoritmo: 213/270 ótimos, gap médio de 0,23 cláusulas e rank médio 1,50, com 30/30 "
-         "ótimos em uf20, uf100-01, uf100-03 e uf250-01. O GA memético foi segundo (127/270, "
-         "gap 0,88, rank 2,17) e é o que atinge o melhor valor mais cedo. Em uf20, o SA, o GA, "
-         "o MSNAHC e o MSVNA empatam no ótimo; nas restantes, o SA é o único algoritmo "
-         "significativamente no topo.")
+         f"algoritmo: {int(sa['total_opt'])}/270 ótimos, gap médio de {fmt(sa['mean_gap'])} "
+         f"cláusulas e rank médio {fmt(sa['mean_rank'])}, com 30/30 ótimos em uf20, uf100-01, "
+         "uf100-03 e uf250-01. O GA memético foi segundo "
+         f"({int(ga['total_opt'])}/270, gap {fmt(ga['mean_gap'])}, rank "
+         f"{fmt(ga['mean_rank'])}) e, entre os algoritmos competitivos, é o que atinge o "
+         "melhor valor mais cedo. Em uf20, o SA, "
+         "o GA, o MSNAHC e o MSVNA empatam no ótimo; nas restantes, o SA é o único algoritmo "
+         "significativamente no topo. A correção do limite de avaliações do VNA/MSVNA não "
+         "alterou as conclusões: o gap médio do MSVNA passou de 3,83 para "
+         f"{fmt(g.loc['msvna','mean_gap'])} e nenhum ótimo foi perdido; todas as execuções "
+         "respeitam agora o orçamento de 10⁷ avaliações.")
     para(doc,
          "A ablação mostrou que a procura local é essencial: o GA puro é pior e muito mais "
          "lento do que o GA memético. Como trabalho futuro, faz sentido explorar arrefecimentos "
@@ -794,14 +1039,23 @@ def section_refs(doc):
         "towards memetic algorithms. Caltech C3P Report 826, 1989.",
         "H. H. Hoos e T. Stützle. Stochastic Local Search: Foundations and Applications. "
         "Morgan Kaufmann, 2004.",
+        "H. H. Hoos e T. Stützle. SATLIB: An online resource for research on SAT. In "
+        "I. Gent et al., editors, SAT 2000, pages 283–292. IOS Press, 2000.",
         "M. Friedman. The use of ranks to avoid the assumption of normality implicit in the "
         "analysis of variance. Journal of the American Statistical Association, 32(200):675–701, 1937.",
+        "W. H. Kruskal e W. A. Wallis. Use of ranks in one-criterion variance analysis. "
+        "Journal of the American Statistical Association, 47(260):583–621, 1952.",
+        "H. B. Mann e D. R. Whitney. On a test of whether one of two random variables is "
+        "stochastically larger than the other. Annals of Mathematical Statistics, "
+        "18(1):50–60, 1947.",
         "F. Wilcoxon. Individual comparisons by ranking methods. Biometrics Bulletin, "
         "1(6):80–83, 1945.",
         "S. Holm. A simple sequentially rejective multiple test procedure. Scandinavian "
         "Journal of Statistics, 6(2):65–70, 1979.",
         "N. Cliff. Dominance statistics: ordinal analyses to answer ordinal questions. "
         "Psychological Bulletin, 114(3):494–509, 1993.",
+        "B. Efron. Bootstrap methods: another look at the jackknife. Annals of Statistics, "
+        "7(1):1–26, 1979.",
     ]
     for i, ref in enumerate(refs, 1):
         p = doc.add_paragraph()
@@ -823,6 +1077,7 @@ def section_refs(doc):
 def main():
     data = load_data()
     sa_tune = load_sa_tuning()
+    ga_tune = load_tuning_ga()
     abl = load_ablation()
 
     doc = setup_document()
@@ -830,18 +1085,18 @@ def main():
     add_footer(doc, "Rodrigo Guerreiro · Dinis Custódio")
 
     title_block(doc)
-    abstract(doc)
+    abstract(doc, data)
     section_intro(doc)
     section_protocol(doc)
     section_sa(doc)
     section_ga(doc)
-    section_tuning(doc, sa_tune)
+    section_tuning(doc, sa_tune, ga_tune)
     section_results(doc, data)
     section_stats(doc, data)
     section_ablation(doc, abl)
-    section_discussion(doc)
+    section_discussion(doc, data)
     section_reproducibility(doc)
-    section_conclusion(doc)
+    section_conclusion(doc, data)
     section_refs(doc)
 
     out = OUT_DIR / "Report.docx"

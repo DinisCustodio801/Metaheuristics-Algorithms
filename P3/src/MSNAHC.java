@@ -4,12 +4,13 @@ import java.util.*;
 public class MSNAHC {
     /**
      * Repete (solucao aleatoria + NAHC) ate encontrar o otimo global (todas as clausulas)
-     * ou, no inicio de um restart, ja terem passado maxEvals avaliacoes.
+     * ou esgotar o orcamento. O NAHC recebe o mesmo limite.
      */
     static void run(MaxSat p, Random r, long maxEvals) {
         while (p.evals < maxEvals && p.bestFit < p.m) {
             p.newRandom(r);
-            if (p.fit < p.m) NAHC.run(p, r);
+            if (p.fit < p.m && p.evals < maxEvals) NAHC.run(p, r, maxEvals);
         }
+        p.fillCheckpoints();
     }
 }

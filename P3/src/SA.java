@@ -34,8 +34,8 @@ public class SA {
 
             if (d >= 0 || r.nextDouble() < Math.exp(d / t)) {
                 p.flip(v);
-                p.record();
             }
+            p.record();                                  // checkpoints em todas as avaliacoes
 
             if (p.evals >= nextCooling) {
                 t *= alpha;

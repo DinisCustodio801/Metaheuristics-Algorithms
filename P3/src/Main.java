@@ -8,6 +8,7 @@ import java.util.*;
  *   java Main <algo|all> [opcoes]
  *
  * Algoritmos: nahc, msnahc, vna, msvna, sa, ga, all
+ * Comando adicional: selftest (valida a avaliacao incremental nas instancias)
  *
  * Opcoes principais:
  *   --dir <pasta>          pasta das instancias (default: instances)
@@ -66,6 +67,11 @@ public class Main {
         String algo = args[0].toLowerCase();
         Params par = new Params();
         if (!parse(args, par)) return;
+
+        if (algo.equals("selftest")) {
+            SelfTest.run(par.dir, par.instances);
+            return;
+        }
 
         List<String> algos;
         if (algo.equals("all")) algos = Arrays.asList(ALGOS);
@@ -177,6 +183,10 @@ public class Main {
             long t0 = System.nanoTime();
             runAlgorithm(algo, p, r, par);
             long t1 = System.nanoTime();
+            if (p.evals > par.maxEvals) {
+                throw new IllegalStateException(algo + " / " + inst + " / run " + run
+                        + ": orcamento excedido (" + p.evals + " > " + par.maxEvals + ")");
+            }
             p.fillRemainingCheckpoints();
 
             double cpuAtBestMs = p.cpuAtBestNs / 1_000_000.0;
@@ -207,7 +217,7 @@ public class Main {
                 break;
             case "vna":
                 p.newRandom(r);
-                VNA.run(p, r, 3);
+                VNA.run(p, r, 3, par.maxEvals);
                 break;
             case "msvna":
                 MSVNA.run(p, r, 3, par.maxEvals);
@@ -230,7 +240,7 @@ public class Main {
     }
 
     static void usage() {
-        System.out.println("Uso: java Main <nahc|msnahc|vna|msvna|sa|ga|all> [opcoes]");
+        System.out.println("Uso: java Main <nahc|msnahc|vna|msvna|sa|ga|all|selftest> [opcoes]");
         System.out.println("  --dir <pasta>        pasta das instancias (default: instances)");
         System.out.println("  --runs <n>           execucoes independentes (default: 30)");
         System.out.println("  --evals <n>          orcamento de avaliacoes (default: 10000000)");
@@ -243,5 +253,6 @@ public class Main {
         System.out.println("  --sa-t0 <x> --sa-tf <x> --sa-len <n> --sa-len-n <fator>");
         System.out.println("  --ga-pop <n> --ga-pc <x> --ga-pm <x> --ga-tour <n> --ga-elite <n>");
         System.out.println("  --ga-xover <one|two|uniform>  --ga-local <0|1>");
+        System.out.println("  selftest             valida setAssignment, delta e flip nas instancias");
     }
 }
