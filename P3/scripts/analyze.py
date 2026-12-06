@@ -6,7 +6,6 @@ Analise dos resultados do trabalho 3.
 Le results/final.csv e results/final_conv.csv, produz:
   - tabelas resumo (CSV)
   - testes de Kruskal-Wallis e Mann-Whitney (por instancia)
-  - testes de Friedman e Wilcoxon (global, sobre as medias por instancia)
   - figuras (boxplots e curvas de convergencia)
   - analysis.txt com os principais resultados
 """
@@ -73,18 +72,6 @@ def cliffs_delta(x, y):
     gt = int((x[:, None] > y[None, :]).sum())
     lt = int((x[:, None] < y[None, :]).sum())
     return (gt - lt) / (len(x) * len(y))
-
-
-def rank_biserial(x, y):
-    """Tamanho de efeito r para o Wilcoxon signed-rank (x-y)."""
-    d = np.asarray(x, dtype=float) - np.asarray(y, dtype=float)
-    d = d[d != 0]
-    if len(d) == 0:
-        return 0.0
-    ranks = stats.rankdata(np.abs(d))
-    rp = ranks[d > 0].sum()
-    rm = ranks[d < 0].sum()
-    return float((rp - rm) / (rp + rm)) if (rp + rm) > 0 else 0.0
 
 
 def bootstrap_mean_ci(x, reps=10000, seed=20261205):
@@ -318,42 +305,6 @@ def main():
     effects = pd.DataFrame(effect_rows)
     effects.to_csv(RESULTS / "effect_sizes.csv", index=False)
 
-    # ---------- Friedman + Wilcoxon (medias por instancia) ----------
-    data = p_mean.to_numpy()
-    try:
-        fr_stat, fr_p = stats.friedmanchisquare(*[data[:, j] for j in range(len(ALGOS))])
-    except ValueError:
-        fr_stat, fr_p = np.nan, np.nan
-    kendall_w = fr_stat / (len(INSTANCES) * (len(ALGOS) - 1)) if np.isfinite(fr_stat) else np.nan
-    fr = pd.DataFrame({
-        "algorithm": ALGOS,
-        "mean_rank": ranks.mean().reindex(ALGOS).to_numpy(),
-        "statistic": [fr_stat] * len(ALGOS),
-        "p_value": [fr_p] * len(ALGOS),
-        "kendall_w": [kendall_w] * len(ALGOS),
-    })
-    fr.to_csv(RESULTS / "friedman.csv", index=False)
-
-    wx_rows = []
-    pairs = []
-    for i in range(len(ALGOS)):
-        for j in range(i + 1, len(ALGOS)):
-            a, b = ALGOS[i], ALGOS[j]
-            x = p_mean[a].to_numpy()
-            y = p_mean[b].to_numpy()
-            try:
-                stat, p = stats.wilcoxon(x, y)
-            except ValueError:
-                stat, p = np.nan, 1.0
-            pairs.append({"a": a, "b": b, "statistic": stat, "p_raw": p,
-                          "rank_biserial": rank_biserial(x, y)})
-    p_adj = holm_adjust([r["p_raw"] for r in pairs])
-    for r, pa in zip(pairs, p_adj):
-        r["p_holm"] = pa
-    wx_rows.extend(pairs)
-    wx = pd.DataFrame(wx_rows)
-    wx.to_csv(RESULTS / "wilcoxon.csv", index=False)
-
     # ---------- boxplots ----------
     for group, insts in [("uf20", INSTANCES[0:3]),
                          ("uf100", INSTANCES[3:6]),
@@ -411,13 +362,6 @@ def main():
     lines.append("")
     lines.append("KRUSKAL-WALLIS POR INSTANCIA")
     lines.append(kw.to_string(index=False, float_format=lambda x: f"{x:.6g}"))
-    lines.append("")
-    lines.append("FRIEDMAN (medias por instancia)")
-    lines.append(f"statistic={fr_stat:.6g}  p={fr_p:.6g}  kendall_w={kendall_w:.6g}")
-    lines.append(fr.to_string(index=False, float_format=lambda x: f"{x:.4f}"))
-    lines.append("")
-    lines.append("WILCOXON PAREADO (medias por instancia, Holm)")
-    lines.append(wx.to_string(index=False, float_format=lambda x: f"{x:.6g}"))
     lines.append("")
     lines.append("MANN-WHITNEY (todas as instancias, Holm)")
     lines.append(mw.to_string(index=False, float_format=lambda x: f"{x:.6g}"))

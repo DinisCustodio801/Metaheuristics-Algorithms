@@ -38,34 +38,6 @@ uf250-01 160.099 9.43017e-33  0.891372
 uf250-02 157.997 2.64466e-32  0.879294
 uf250-03 156.015 6.99148e-32  0.867905
 
-FRIEDMAN (medias por instancia)
-statistic=41.5141  p=7.38641e-08  kendall_w=0.922535
-algorithm  mean_rank  statistic  p_value  kendall_w
-     nahc     6.0000    41.5141   0.0000     0.9225
-   msnahc     3.0000    41.5141   0.0000     0.9225
-      vna     5.0000    41.5141   0.0000     0.9225
-    msvna     3.3333    41.5141   0.0000     0.9225
-       sa     1.5000    41.5141   0.0000     0.9225
-       ga     2.1667    41.5141   0.0000     0.9225
-
-WILCOXON PAREADO (medias por instancia, Holm)
-     a      b  statistic      p_raw  rank_biserial    p_holm
-  nahc msnahc          0 0.00390625             -1 0.0585938
-  nahc    vna          0 0.00390625             -1 0.0585938
-  nahc  msvna          0 0.00390625             -1 0.0585938
-  nahc     sa          0 0.00390625             -1 0.0585938
-  nahc     ga          0 0.00390625             -1 0.0585938
-msnahc    vna          0 0.00390625              1 0.0585938
-msnahc  msvna          2     0.1875       0.733333    0.1875
-msnahc     sa          0    0.03125             -1    0.1875
-msnahc     ga          0    0.03125             -1    0.1875
-   vna  msvna          0 0.00390625             -1 0.0585938
-   vna     sa          0 0.00390625             -1 0.0585938
-   vna     ga          0 0.00390625             -1 0.0585938
- msvna     sa          0    0.03125             -1    0.1875
- msvna     ga          0    0.03125             -1    0.1875
-    sa     ga          0    0.03125              1    0.1875
-
 MANN-WHITNEY (todas as instancias, Holm)
 instance      a      b     U       p_raw  cliffs_delta      p_holm
  uf20-01   nahc msnahc    75 4.92118e-10     -0.833333 7.38177e-09

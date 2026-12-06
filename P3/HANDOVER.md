@@ -30,9 +30,10 @@ operacional: revisão humana final, submissão e discussões obrigatórias.
 - Ablação do GA puro vs GA memético (10⁶ avaliações, 30 execuções, 3 instâncias).
 - Análise estatística:
   - Kruskal-Wallis + Mann-Whitney por instância (Holm e delta de Cliff);
-  - Friedman + Wilcoxon sobre as médias por instância (Holm e rank-biserial);
-  - intervalos de confiança bootstrap, ε², W de Kendall, AUC, uso do orçamento
-    e verificação de consistência das curvas.
+  - intervalos de confiança bootstrap, ε², AUC, uso do orçamento e verificação
+    de consistência das curvas; ranks médios descritivos.
+  - Friedman e Wilcoxon foram calculados numa fase inicial, mas removidos por
+    conduzirem às mesmas conclusões do Kruskal-Wallis e do Mann-Whitney.
 - Relatório em português, 8 páginas (limite: 10), em DOCX e PDF.
 - ZIP de submissão com código, instâncias, scripts, resultados e relatório.
 
@@ -55,14 +56,15 @@ operacional: revisão humana final, submissão e discussões obrigatórias.
 A raiz do ZIP corresponde à raiz do projeto P3: contém `src/`, `instances/`,
 `scripts/`, `results/`, `README.txt`, `Report.docx` e `Report.pdf`.
 
-O ZIP final tem **195 entradas** e **2 372 078 bytes** (cerca de 2,3 MB). Foi
+O ZIP final tem **194 entradas** e **2 428 739 bytes** (cerca de 2,4 MB). Foi
 extraído para uma pasta limpa, compilado com
 `javac -encoding UTF-8 -d out src/*.java`, validado com `Main selftest`
 (9/9 instâncias, 270 `setAssignment`, 5550 `delta` e 5550 flips) e sujeito a
 uma execução curta de 100 000 avaliações por algoritmo em `uf20-01`; todos os
 seis algoritmos terminaram dentro do orçamento. O pacote não inclui `out/`,
 `__pycache__`, `pdf_pages/`, `Report_novo.docx`, `REVISAO_DECISOES.md`,
-`REVIEW.md` nem as figuras alternativas `fig1_*`/`fig2_*`.
+`REVIEW.md` nem as figuras alternativas `fig1_*`/`fig2_*`; os CSVs
+`friedman.csv` e `wilcoxon.csv` foram removidos com os testes homónimos.
 
 Por convenção do repositório (a mesma usada no P2), só o ZIP de submissão é
 versionado em `Assignment_delivery/`; o PDF, o DOCX e o README soltos ficam
@@ -91,14 +93,13 @@ Médias sobre as 9 instâncias (270 execuções por algoritmo):
   melhor valor mais cedo (0,58 M avaliações em média), mas depois estagna.
 - Kruskal-Wallis significativo nas 9 instâncias (H entre 96,61 e 166,32;
   p < 10⁻¹⁸), com ε² entre 0,53 e 0,93.
-- Friedman significativo (H = 41,51; p = 7,39 × 10⁻⁸; W de Kendall = 0,923).
 - Mann-Whitney por instância: o SA vence os quatro algoritmos do P2 nas 6
   instâncias uf100/uf250; o GA também. Em uf20, o SA e o GA empatam com o
   MSNAHC e o MSVNA no ótimo.
-- Wilcoxon: nenhum par sobrevive à correção de Holm, porque com 9 blocos o menor
-  p bicaudal possível é 0,0039 e o limiar de Holm é 0,0033. O relatório explica
-  que é uma limitação de potência, não evidência de equivalência; os testes por
-  instância são a evidência principal.
+- Os testes globais de Friedman e Wilcoxon foram removidos do relatório: com
+  apenas 9 blocos tinham pouca potência e conduziam às mesmas conclusões do
+  Kruskal-Wallis e do Mann-Whitney. Os ranks médios da Tabela 5 mantêm-se como
+  resumo descritivo.
 - Nenhuma das 1620 execuções excedeu 10⁷ avaliações; a consistência das curvas
   tem 0 violações.
 

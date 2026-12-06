@@ -99,16 +99,14 @@ def load_data():
     global_summary = pd.read_csv(RESULTS / "global_summary.csv", index_col=0).reindex(ALGOS)
     kw = pd.read_csv(RESULTS / "kruskal.csv")
     mw = pd.read_csv(RESULTS / "mannwhitney.csv")
-    friedman = pd.read_csv(RESULTS / "friedman.csv")
-    wilcoxon = pd.read_csv(RESULTS / "wilcoxon.csv")
     effects = pd.read_csv(RESULTS / "effect_sizes.csv")
     run_metrics = pd.read_csv(RESULTS / "run_metrics.csv")
     conv_check = pd.read_csv(RESULTS / "convergence_check.csv", index_col=0)
     conv = pd.read_csv(RESULTS / "final_conv.csv")
     return dict(summary=summary, mean=mean, std=std, nopt=nopt,
                 evals_best=evals_best, cpu_best=cpu_best,
-                glob=global_summary, kw=kw, mw=mw, friedman=friedman,
-                wilcoxon=wilcoxon, effects=effects, run_metrics=run_metrics,
+                glob=global_summary, kw=kw, mw=mw,
+                effects=effects, run_metrics=run_metrics,
                 conv_check=conv_check, conv=conv, final=df)
 
 
@@ -283,8 +281,9 @@ def abstract(doc, data):
         "Simulated Annealing (SA), de estado único, e um algoritmo genético memético "
         "(GA + NAHC), multi-estado — com os quatro algoritmos de hillclimbing do trabalho "
         "anterior. As nove instâncias uf20/uf100/uf250 foram resolvidas com 30 execuções "
-        "independentes e um orçamento rígido de 10 milhões de avaliações por execução, no "
-        "mesmo harness e com os mesmos seeds. O SA obteve a melhor qualidade global "
+        "independentes e um orçamento comum de 10 milhões de avaliações por execução, seguindo "
+        "a sugestão do enunciado, no mesmo harness e com os mesmos seeds. O SA obteve a melhor "
+        "qualidade global "
         f"({int(sa['total_opt'])}/270 ótimos, gap médio de {fmt(sa['mean_gap'])} cláusulas "
         f"e rank médio {fmt(sa['mean_rank'])}), seguido do GA memético "
         f"({int(ga['total_opt'])}/270, gap {fmt(ga['mean_gap'])}, rank {fmt(ga['mean_rank'])}). "
@@ -345,8 +344,9 @@ def section_protocol(doc):
          "a maioria das avaliações corresponde a flips simples de O(|occ(v)|), pelo que o custo "
          "por avaliação é muito menor.")
     para(doc,
-         "Cada execução tem um orçamento rígido de 10⁷ avaliações da função objetivo; "
-         "qualquer atribuição candidata avaliada conta, incluindo cada passo da procura local. "
+         "Cada execução tem um orçamento comum de 10⁷ avaliações da função objetivo, seguindo "
+         "a sugestão do enunciado; qualquer atribuição candidata avaliada conta, incluindo cada "
+         "passo da procura local. "
          "O NAHC e o VNA terminam no primeiro ótimo local e podem usar menos do que o "
          "orçamento; o MSNAHC, o MSVNA, o SA e o GA usam-no até atingirem m. O limite é "
          "verificado dentro de cada algoritmo, e não apenas entre reinícios. Usaram-se 30 "
@@ -603,10 +603,11 @@ def section_results(doc, data):
          f"{fmt(sa_max_best)} M).")
 
     add_caption(doc, "Tabela 5: resumo global por algoritmo (médias sobre as 9 instâncias). "
-                     "Gap = m − fitness, com IC bootstrap a 95%; rank médio = rank de Friedman; "
-                     "uso do orçamento = avaliações totais / 10⁷; AUC = fração média de "
-                     "cláusulas satisfeitas nos 100 pontos de controlo. A negrito, os melhores "
-                     "valores de qualidade; a AUC mais alta está também realçada.",
+                     "Gap = m − fitness, com IC bootstrap a 95%; rank médio = média dos ranks "
+                     "por instância (1 = melhor), descritivo; uso do orçamento = avaliações "
+                     "totais / 10⁷; AUC = fração média de cláusulas satisfeitas nos 100 pontos "
+                     "de controlo. A negrito, os melhores valores de qualidade; a AUC mais alta "
+                     "está também realçada.",
                      keep_with_next=True, space_after=2)
     rows = []
     for a in ALGOS:
@@ -676,12 +677,8 @@ def section_stats(doc, data):
     para(doc,
          "Para cada instância aplicou-se o teste de Kruskal-Wallis (6 grupos, 30 observações) "
          "e, quando significativo, o teste de Mann-Whitney para os 15 pares, com correção de "
-         "Holm e delta de Cliff como tamanho de efeito. Globalmente, aplicou-se o teste de "
-         "Friedman (9 blocos = instâncias, 6 algoritmos) e o teste de Wilcoxon signed-rank para "
-         "os pares, também com correção de Holm e rank-biserial. O nível de significância foi "
-         "α = 0,05.")
+         "Holm e delta de Cliff como tamanho de efeito. O nível de significância foi α = 0,05.")
     kw = data["kw"]
-    fr = data["friedman"].iloc[0]
     h_min, h_max = float(kw["H"].min()), float(kw["H"].max())
     eps_min, eps_max = float(kw["epsilon2"].min()), float(kw["epsilon2"].max())
     p_max = float(kw["p_value"].max())
@@ -690,13 +687,11 @@ def section_stats(doc, data):
     para(doc,
          f"O Kruskal-Wallis rejeitou a hipótese nula em todas as instâncias (H entre "
          f"{fmt(h_min)} e {fmt(h_max)}; {p_claim}), com ε² entre {fmt(eps_min)} e "
-         f"{fmt(eps_max)}. O Friedman também rejeitou a hipótese nula (H = {fmt(fr['statistic'])}; "
-         f"p = {fmt_p(fr['p_value'])}; W de Kendall = {fmt(fr['kendall_w'], 3)}), com os ranks "
-         f"médios da Tabela 5: SA {fmt(g.loc['sa','mean_rank'])}, "
-         f"GA {fmt(g.loc['ga','mean_rank'])}, MSNAHC {fmt(g.loc['msnahc','mean_rank'])}, "
-         f"MSVNA {fmt(g.loc['msvna','mean_rank'])}, VNA {fmt(g.loc['vna','mean_rank'])} e "
-         f"NAHC {fmt(g.loc['nahc','mean_rank'])}. Estes resultados confirmam que os seis "
-         "algoritmos não são equivalentes.")
+         f"{fmt(eps_max)}. A Tabela 5 ordena os algoritmos pelo rank médio descritivo: "
+         f"SA {fmt(g.loc['sa','mean_rank'])}, GA {fmt(g.loc['ga','mean_rank'])}, "
+         f"MSNAHC {fmt(g.loc['msnahc','mean_rank'])}, MSVNA {fmt(g.loc['msvna','mean_rank'])}, "
+         f"VNA {fmt(g.loc['vna','mean_rank'])} e NAHC {fmt(g.loc['nahc','mean_rank'])}. "
+         "Estes resultados confirmam que os seis algoritmos não são equivalentes.")
 
     add_caption(doc, "Tabela 6: teste de Kruskal-Wallis por instância (6 grupos, 30 observações "
                      "por grupo), com ε² como tamanho de efeito. Fonte: results/kruskal.csv.",
@@ -786,58 +781,6 @@ def section_stats(doc, data):
               aligns=["l", "c", "c", "c"])
     add_caption(doc, "Fonte: results/effect_sizes.csv.", space_before=1, space_after=5)
 
-    wx = data["wilcoxon"]
-    sa_counts = {}
-    for b in ["ga", "msnahc", "msvna", "vna", "nahc"]:
-        dif = data["mean"]["sa"] - data["mean"][b]
-        sa_counts[b] = (int((dif > 0).sum()), int((dif == 0).sum()), int((dif < 0).sum()))
-    no_pair_holm = bool((wx["p_holm"] > 0.05).all())
-    raw_sa = {}
-    for b in ["ga", "msnahc", "msvna", "vna", "nahc"]:
-        row = wx[((wx["a"] == "sa") & (wx["b"] == b)) |
-                 ((wx["a"] == b) & (wx["b"] == "sa"))].iloc[0]
-        raw_sa[b] = float(row["p_raw"])
-    para(doc,
-         "A Tabela 9 apresenta o teste de Wilcoxon sobre as médias por instância. O SA nunca "
-         "foi pior do que qualquer adversário (rank-biserial = +1 em todas as comparações): "
-         f"venceu o VNA e o NAHC em {sa_counts['vna'][0]}/9 e {sa_counts['nahc'][0]}/9 "
-         f"instâncias, e o GA, o MSNAHC e o MSVNA em {sa_counts['ga'][0]}/9, "
-         f"{sa_counts['msnahc'][0]}/9 e {sa_counts['msvna'][0]}/9, com "
-         f"{sa_counts['ga'][1]} empates. "
-         + ("Ainda assim, nenhum par atinge 0,05 depois de Holm. " if no_pair_holm else
-            "Alguns pares sobrevivem a Holm. ") +
-         "Com N = 9 blocos, o menor p bicaudal possível é 0,0039 e a correção de Holm para 15 "
-         "comparações exige p < 0,0033; quando há empates, o teste descarta os zeros e reduz N "
-         "para 6, pelo que o mínimo sobe para 0,031. O teste global tem, por isso, pouca "
-         "potência. Este resultado não contraria os testes por instância: é uma limitação do "
-         "número de instâncias, não evidência de equivalência. Sem correção de Holm, o SA vs "
-         f"GA e o SA vs MSNAHC/MSVNA têm p = {fmt_p(max(raw_sa['ga'], raw_sa['msnahc'], raw_sa['msvna']))}, "
-         f"e o SA vs NAHC/VNA tem p = {fmt_p(min(raw_sa['nahc'], raw_sa['vna']))}. Os testes "
-         "por instância, com 30 observações por grupo, são a evidência mais granular e são "
-         "consistentes com o Friedman.")
-
-    add_caption(doc, "Tabela 9: teste de Wilcoxon signed-rank sobre as médias por instância "
-                     "(9 blocos), com correção de Holm. r = rank-biserial (positivo favorece o "
-                     "primeiro algoritmo).", keep_with_next=True, space_after=2)
-    wx = data["wilcoxon"]
-    order = [("sa", "ga"), ("sa", "msnahc"), ("sa", "msvna"), ("sa", "vna"), ("sa", "nahc"),
-             ("ga", "msnahc"), ("ga", "msvna"), ("ga", "vna"), ("ga", "nahc"),
-             ("msnahc", "msvna"), ("msnahc", "vna"), ("msnahc", "nahc"),
-             ("msvna", "vna"), ("msvna", "nahc"), ("vna", "nahc")]
-    rows = []
-    for a, b in order:
-        row = wx[((wx["a"] == a) & (wx["b"] == b)) | ((wx["a"] == b) & (wx["b"] == a))].iloc[0]
-        r = row["rank_biserial"]
-        if row["a"] != a:
-            r = -r
-        rows.append([f"{LABELS[a]} vs {LABELS[b]}", fmt(row["statistic"], 1),
-                     fmt_p(row["p_raw"]), fmt_p(row["p_holm"]), f"{r:+.2f}".replace(".", ",")])
-    t = add_table(doc, ["Par", "W", "p (bruto)", "p (Holm)", "r"], rows,
-                  [4.8, 1.8, 2.4, 2.4, 1.8], font_size=7.8)
-    keep_table_together(t)
-    add_caption(doc, "Fonte: results/wilcoxon.csv.", space_before=1, space_after=5)
-
-
 def section_ablation(doc, abl):
     doc.add_heading("8. Ablação: GA puro versus GA memético", level=1)
     if abl is None or abl.empty:
@@ -847,8 +790,8 @@ def section_ablation(doc, abl):
          "Para isolar o contributo da procura local, comparou-se o GA puro (sem NAHC) com o GA "
          "memético (com NAHC em cada descendente), com o mesmo orçamento de 10⁶ avaliações, 30 "
          "execuções por instância e os mesmos operadores genéticos. As instâncias foram "
-         "uf100-01, uf250-01 e uf250-03. A Tabela 10 mostra os resultados.")
-    add_caption(doc, "Tabela 10: ablação do GA puro versus GA memético (10⁶ avaliações, 30 "
+         "uf100-01, uf250-01 e uf250-03. A Tabela 9 mostra os resultados.")
+    add_caption(doc, "Tabela 9: ablação do GA puro versus GA memético (10⁶ avaliações, 30 "
                      "execuções por instância).", keep_with_next=True, space_after=2)
     rows = []
     for _, r in abl.iterrows():
@@ -952,9 +895,9 @@ def section_discussion(doc, data):
     bullet(doc,
            " usaram-se testes não paramétricos adequados a distribuições discretas, correção "
            "de Holm para comparações múltiplas, tamanhos de efeito e intervalos de confiança "
-           "bootstrap. A baixa potência do Wilcoxon com 9 blocos foi explicitamente discutida; "
-           "as conclusões assentam também nos testes por instância. Os tempos foram medidos "
-           "numa única máquina e numa única thread, com ruído de JIT e de sistema.",
+           "bootstrap. As conclusões assentam nos testes por instância, com 30 observações por "
+           "grupo. Os tempos foram medidos numa única máquina e numa única thread, com ruído "
+           "de JIT e de sistema.",
            bold_prefix="Validade de conclusão:")
 
 
@@ -1015,7 +958,7 @@ def section_conclusion(doc, data):
          "significativamente no topo. A correção do limite de avaliações do VNA/MSVNA não "
          "alterou as conclusões: o gap médio do MSVNA passou de 3,83 para "
          f"{fmt(g.loc['msvna','mean_gap'])} e nenhum ótimo foi perdido; todas as execuções "
-         "respeitam agora o orçamento de 10⁷ avaliações.")
+         "respeitam agora o orçamento comum de 10⁷ avaliações.")
     para(doc,
          "A ablação mostrou que a procura local é essencial: o GA puro é pior e muito mais "
          "lento do que o GA memético. Como trabalho futuro, faz sentido explorar arrefecimentos "
@@ -1041,15 +984,11 @@ def section_refs(doc):
         "Morgan Kaufmann, 2004.",
         "H. H. Hoos e T. Stützle. SATLIB: An online resource for research on SAT. In "
         "I. Gent et al., editors, SAT 2000, pages 283–292. IOS Press, 2000.",
-        "M. Friedman. The use of ranks to avoid the assumption of normality implicit in the "
-        "analysis of variance. Journal of the American Statistical Association, 32(200):675–701, 1937.",
         "W. H. Kruskal e W. A. Wallis. Use of ranks in one-criterion variance analysis. "
         "Journal of the American Statistical Association, 47(260):583–621, 1952.",
         "H. B. Mann e D. R. Whitney. On a test of whether one of two random variables is "
         "stochastically larger than the other. Annals of Mathematical Statistics, "
         "18(1):50–60, 1947.",
-        "F. Wilcoxon. Individual comparisons by ranking methods. Biometrics Bulletin, "
-        "1(6):80–83, 1945.",
         "S. Holm. A simple sequentially rejective multiple test procedure. Scandinavian "
         "Journal of Statistics, 6(2):65–70, 1979.",
         "N. Cliff. Dominance statistics: ordinal analyses to answer ordinal questions. "

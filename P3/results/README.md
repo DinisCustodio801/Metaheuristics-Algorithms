@@ -18,8 +18,6 @@ scripts em `../scripts/`.
 
 - `kruskal.csv` — Kruskal-Wallis por instância (H, p, ε²).
 - `mannwhitney.csv` — 15 pares por instância, p bruto/Holm e δ de Cliff.
-- `friedman.csv` — Friedman global e W de Kendall.
-- `wilcoxon.csv` — Wilcoxon sobre as 9 médias por instância, com Holm.
 - `effect_sizes.csv` — δ de Cliff agrupado e por instância.
 - `run_metrics.csv` — AUC e primeiro checkpoint que atinge o melhor final.
 - `convergence_check.csv` — verificação de consistência das curvas.
