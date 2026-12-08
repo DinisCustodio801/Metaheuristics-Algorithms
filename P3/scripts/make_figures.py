@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Gera as figuras compostas usadas no relatorio."""
+"""Gera as duas figuras do relatorio em results/plots/.
+
+  fig1_boxplot_uf250.png : distribuicao do melhor fitness nas instancias uf250
+  fig2_convergencia.png  : melhor fitness medio ao longo das avaliacoes
+                           (uf100-02, uf250-01, uf250-03)
+"""
 
 from pathlib import Path
 
@@ -13,85 +18,72 @@ RESULTS = BASE / "results"
 PLOTS = RESULTS / "plots"
 PLOTS.mkdir(parents=True, exist_ok=True)
 
-ALGOS = ["nahc", "msnahc", "vna", "msvna", "sa", "ga"]
-LABELS = {
-    "nahc": "NAHC", "msnahc": "MSNAHC", "vna": "VNA",
-    "msvna": "MSVNA", "sa": "SA", "ga": "GA mem.",
-}
-COLORS = {
-    "nahc": "#9e9e9e", "msnahc": "#607d8b", "vna": "#8d6e63",
-    "msvna": "#455a64", "sa": "#1e88e5", "ga": "#43a047",
-}
-BUDGETED = ["msnahc", "msvna", "sa", "ga"]
+plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 8,
+                     "axes.edgecolor": "#999", "axes.linewidth": 0.6,
+                     "xtick.color": "#444", "ytick.color": "#444"})
+
+ORDER = ["sa", "ga", "msnahc", "msvna", "vna", "nahc"]
+LABELS = {"sa": "SA", "ga": "GA memético", "msnahc": "MSNAHC",
+          "msvna": "MSVNA", "vna": "VNA", "nahc": "NAHC"}
+SHORT = {"sa": "SA", "ga": "GA", "msnahc": "MSN", "msvna": "MSV",
+         "vna": "VNA", "nahc": "NAHC"}
+COLORS = {"sa": "#257de0", "ga": "#f47230", "msnahc": "#00b894",
+          "msvna": "#f2a600", "vna": "#ee7fac", "nahc": "#6a4ce2"}
+LINES = {"sa": "-", "ga": "-", "msnahc": "--", "msvna": ":", "vna": "-."}
 
 
-def style_axis(ax):
-    ax.grid(axis="y", alpha=0.25, linewidth=0.6)
-    ax.tick_params(axis="y", labelsize=7.5)
-    ax.tick_params(axis="x", labelsize=7.0, rotation=30)
-    for spine in ("top", "right"):
-        ax.spines[spine].set_visible(False)
+def clean(ax):
+    ax.grid(axis="y", color="#eee", lw=0.5)
+    ax.spines[["top", "right"]].set_visible(False)
 
 
 def box_figure(df):
-    rows = [("uf100-01", "uf100-02", "uf100-03"),
-            ("uf250-01", "uf250-02", "uf250-03")]
-    fig, axes = plt.subplots(2, 3, figsize=(12.6, 6.4), sharey=False)
-    for r, insts in enumerate(rows):
-        for c, inst in enumerate(insts):
-            ax = axes[r][c]
-            data = [df[(df["instance"] == inst) & (df["algorithm"] == a)]["bestFit"].to_numpy()
-                    for a in ALGOS]
-            bp = ax.boxplot(data, tick_labels=[LABELS[a] for a in ALGOS],
-                            patch_artist=True, showmeans=True, widths=0.62,
-                            meanprops=dict(marker="^", markerfacecolor="#2e7d32",
-                                           markeredgecolor="#2e7d32", markersize=4),
-                            medianprops=dict(color="black", linewidth=1.0),
-                            flierprops=dict(marker="o", markersize=2.6,
-                                            markerfacecolor="none",
-                                            markeredgecolor="#424242",
-                                            markeredgewidth=0.6))
-            for patch, alg in zip(bp["boxes"], ALGOS):
-                patch.set_facecolor(COLORS[alg])
-                patch.set_alpha(0.55)
-                patch.set_edgecolor("#424242")
-                patch.set_linewidth(0.7)
-            ax.set_title(inst, fontsize=9.5, pad=3)
-            if c == 0:
-                ax.set_ylabel("Cláusulas satisfeitas", fontsize=8.5)
-            style_axis(ax)
-    fig.tight_layout(w_pad=1.2, h_pad=1.0)
-    out = PLOTS / "box_main.png"
-    fig.savefig(out, dpi=240, bbox_inches="tight")
+    insts = ["uf250-01", "uf250-02", "uf250-03"]
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.4))
+    for ax, inst in zip(axes, insts):
+        data = [df[(df.instance == inst) & (df.algorithm == a)].bestFit.values for a in ORDER]
+        bp = ax.boxplot(data, widths=0.55, patch_artist=True,
+                        medianprops=dict(color="#191919", lw=1.2),
+                        flierprops=dict(marker="o", ms=3, mfc="none", mec="#666"),
+                        whiskerprops=dict(color="#666", lw=0.8),
+                        capprops=dict(color="#666", lw=0.8))
+        for patch, a in zip(bp["boxes"], ORDER):
+            patch.set_facecolor(COLORS[a]); patch.set_alpha(0.75)
+            patch.set_edgecolor("#444"); patch.set_linewidth(0.6)
+        ax.set_xticks(range(1, 7))
+        ax.set_xticklabels([SHORT[a] for a in ORDER], fontsize=7)
+        ax.axhline(df[df.instance == inst].m.iloc[0], color="#bbb", lw=0.7)
+        ax.set_title(inst, fontsize=9)
+        clean(ax)
+    axes[0].set_ylabel("melhor fitness (30 execuções)")
+    fig.tight_layout()
+    out = PLOTS / "fig1_boxplot_uf250.png"
+    fig.savefig(out, dpi=220)
     plt.close(fig)
     return out
 
 
-def conv_figure(conv):
-    insts = ["uf100-01", "uf250-01", "uf250-03"]
-    fig, axes = plt.subplots(1, 3, figsize=(12.6, 3.3))
+def conv_figure(conv, df):
+    insts = ["uf100-02", "uf250-01", "uf250-03"]
+    ylo = {"uf100-02": 424, "uf250-01": 1048, "uf250-03": 1048}
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.5))
     for ax, inst in zip(axes, insts):
-        for alg in BUDGETED:
-            s = conv[(conv["instance"] == inst) & (conv["algorithm"] == alg)]
-            if s.empty:
-                continue
-            curve = s.groupby("eval")["bestFit"].mean()
-            ax.plot(curve.index, curve.values, label=LABELS[alg],
-                    color=COLORS[alg], linewidth=1.35)
-        ax.set_xscale("log")
-        ax.set_xlabel("Avaliações", fontsize=8)
-        if inst == insts[0]:
-            ax.set_ylabel("Melhor fitness (média)", fontsize=8)
-        ax.set_title(inst, fontsize=9.5, pad=3)
-        ax.grid(alpha=0.25, linewidth=0.6)
-        ax.tick_params(labelsize=7.2)
-        for spine in ("top", "right"):
-            ax.spines[spine].set_visible(False)
-        ax.legend(fontsize=6.8, ncol=2, frameon=False, loc="lower right",
-                  handlelength=1.6, columnspacing=0.8)
-    fig.tight_layout(w_pad=1.0)
-    out = PLOTS / "conv_main.png"
-    fig.savefig(out, dpi=240, bbox_inches="tight")
+        s = conv[conv.instance == inst].groupby(["algorithm", "eval"]).bestFit.mean().reset_index()
+        for a in ORDER[:-1]:          # NAHC fica abaixo da escala
+            t = s[s.algorithm == a]
+            ax.plot(t["eval"], t.bestFit, ls=LINES[a], color=COLORS[a], lw=1.6, label=LABELS[a])
+        m = df[df.instance == inst].m.iloc[0]
+        ax.axhline(m, color="#bbb", lw=0.7)
+        ax.set_xscale("log"); ax.set_ylim(ylo[inst], m + 0.6)
+        ax.set_title(inst, fontsize=9); ax.set_xlabel("avaliações")
+        clean(ax)
+    axes[0].set_ylabel("melhor fitness médio")
+    h, l = axes[0].get_legend_handles_labels()
+    fig.legend(h, l, loc="lower center", ncol=5, frameon=False, fontsize=8,
+               bbox_to_anchor=(0.5, -0.02))
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
+    out = PLOTS / "fig2_convergencia.png"
+    fig.savefig(out, dpi=220)
     plt.close(fig)
     return out
 
@@ -100,7 +92,7 @@ def main():
     df = pd.read_csv(RESULTS / "final.csv")
     conv = pd.read_csv(RESULTS / "final_conv.csv")
     print(box_figure(df))
-    print(conv_figure(conv))
+    print(conv_figure(conv, df))
 
 
 if __name__ == "__main__":

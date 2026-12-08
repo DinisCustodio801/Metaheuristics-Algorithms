@@ -183,7 +183,9 @@ public class Main {
             long t0 = System.nanoTime();
             runAlgorithm(algo, p, r, par);
             long t1 = System.nanoTime();
-            if (p.evals > par.maxEvals) {
+            // SA e GA nao tem restarts: param exatamente no orcamento. NAHC/VNA param no
+            // otimo local; MSNAHC/MSVNA seguem a regra do P2 (nenhum restart depois do limite).
+            if ((algo.equals("sa") || algo.equals("ga")) && p.evals > par.maxEvals) {
                 throw new IllegalStateException(algo + " / " + inst + " / run " + run
                         + ": orcamento excedido (" + p.evals + " > " + par.maxEvals + ")");
             }
@@ -217,7 +219,7 @@ public class Main {
                 break;
             case "vna":
                 p.newRandom(r);
-                VNA.run(p, r, 3, par.maxEvals);
+                VNA.run(p, r, 3, Long.MAX_VALUE);
                 break;
             case "msvna":
                 MSVNA.run(p, r, 3, par.maxEvals);
