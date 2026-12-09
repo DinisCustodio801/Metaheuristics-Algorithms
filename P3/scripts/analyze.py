@@ -25,10 +25,12 @@ RESULTS = BASE / "results"
 
 ALGOS = ["nahc", "msnahc", "vna", "msvna", "sa", "ga"]
 INSTANCES = [f"uf{s}-0{k}" for s in (20, 100, 250) for k in (1, 2, 3)]
-# pares testados: H1 = o primeiro algoritmo obtem melhores resultados do que o segundo
+# todos os 15 pares: H1 = o primeiro algoritmo obtem melhores resultados do que o segundo
 PAIRS = [("sa", "ga"), ("sa", "msnahc"), ("sa", "msvna"), ("sa", "vna"), ("sa", "nahc"),
          ("ga", "msnahc"), ("ga", "msvna"), ("ga", "vna"), ("ga", "nahc"),
-         ("msnahc", "msvna")]
+         ("msnahc", "msvna"), ("msnahc", "vna"), ("msnahc", "nahc"),
+         ("msvna", "vna"), ("msvna", "nahc"), ("vna", "nahc")]
+assert len(PAIRS) == len(ALGOS) * (len(ALGOS) - 1) // 2   # os 15 pares possiveis
 ALPHA = 0.05
 
 
